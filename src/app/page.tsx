@@ -1,0 +1,661 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Calculator,
+  Dices,
+  Grid3X3,
+  Moon,
+  RefreshCw,
+  SearchCheck,
+  Sparkles,
+  Sun,
+} from 'lucide-react';
+import { BolaoGeneratorView } from '@/components/BolaoGeneratorView';
+import { BudgetAndParticipantsView } from '@/components/BudgetAndParticipantsView';
+import { PrintMirrorSheet } from '@/components/PrintMirrorSheet';
+import { ResultCheckerView } from '@/components/ResultCheckerView';
+import { ShareAndPrintBar } from '@/components/ShareAndPrintBar';
+import { StatsDashboard } from '@/components/StatsDashboard';
+import { VolanteMirrorView } from '@/components/VolanteMirrorView';
+import { getLotterySpec } from '@/lib/bolaoRules';
+import { calculateHistoricalStats } from '@/lib/generator';
+import {
+  SEED_LOTOFACIL_DRAWS,
+  SEED_MEGA_DA_VIRADA_DRAWS,
+  SEED_QUINA_DRAWS,
+} from '@/lib/seedHistory';
+import {
+  type BudgetConfig,
+  DEFAULT_BUDGET_CONFIG,
+  loadFromStorage,
+  saveToStorage,
+  STORAGE_KEYS,
+} from '@/lib/storage';
+import type {
+  GeneratedBolao,
+  HistoricalApiResponse,
+  LotteryType,
+  Participant,
+  WeightMode,
+} from '@/lib/types';
+
+type TabId = 'dashboard' | 'generator' | 'budget' | 'volante' | 'checker';
+type ThemeMode = 'light' | 'dark';
+
+export default function HomePage() {
+  const [theme, setTheme] = useState<ThemeMode>('light');
+  const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+  const [selectedLottery, setSelectedLottery] = useState<LotteryType>('megasena');
+  const [specialMode, setSpecialMode] = useState<boolean>(false);
+  const [hydrated, setHydrated] = useState(false);
+
+  const [apiCache, setApiCache] = useState<
+    Partial<Record<LotteryType, HistoricalApiResponse>>
+  >({});
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const [savedBoloes, setSavedBoloes] = useState<GeneratedBolao[]>([]);
+  const [activeBolaoId, setActiveBolaoId] = useState<string | null>(null);
+  const [checkedMap, setCheckedMap] = useState<Record<string, string[]>>({});
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [budgetConfig, setBudgetConfig] = useState<BudgetConfig>(DEFAULT_BUDGET_CONFIG);
+  const [presetRequest, setPresetRequest] = useState<{
+    gamesCount: number;
+    numbersPerGame: number;
+    weightMode?: WeightMode;
+    token: number;
+  } | null>(null);
+
+  const spec = getLotterySpec(selectedLottery);
+  const isVirada = selectedLottery === 'megasena' && specialMode;
+  const isQuina = selectedLottery === 'quina';
+  const isLotofacil = selectedLottery === 'lotofacil';
+
+  const fetchHistory = useCallback(async (lottery: LotteryType, force = false) => {
+    if (force) setRefreshing(true);
+    else setLoading(true);
+    setFetchError(null);
+
+    const url = `/api/loteria/historico?loteria=${lottery}${force ? '&force=true' : ''}`;
+    try {
+      let lastError: Error | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} ao carregar histórico.`);
+          }
+          const data = (await res.json()) as HistoricalApiResponse;
+          setApiCache((prev) => ({ ...prev, [lottery]: data }));
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError =
+            err instanceof Error ? err : new Error('Falha ao consultar API local.');
+          if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+          }
+        }
+      }
+      if (lastError) {
+        setFetchError(lastError.message);
+      }
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const storedTheme = loadFromStorage<ThemeMode>(STORAGE_KEYS.theme, 'light');
+    const initialTheme: ThemeMode = storedTheme === 'dark' ? 'dark' : 'light';
+    setTheme(initialTheme);
+    document.documentElement.classList.toggle('dark', initialTheme === 'dark');
+
+    const storedLottery = loadFromStorage<LotteryType>(
+      STORAGE_KEYS.selectedLottery,
+      'megasena'
+    );
+    const initialLottery: LotteryType =
+      storedLottery === 'quina'
+        ? 'quina'
+        : storedLottery === 'lotofacil'
+        ? 'lotofacil'
+        : 'megasena';
+    const storedSpecialMode = loadFromStorage<boolean>(
+      STORAGE_KEYS.specialMode,
+      false
+    );
+
+    const storedBoloes = loadFromStorage<GeneratedBolao[]>(STORAGE_KEYS.savedBoloes, []);
+    const storedActiveId = loadFromStorage<string | null>(STORAGE_KEYS.activeBolaoId, null);
+    const storedChecked = loadFromStorage<Record<string, string[]>>(
+      STORAGE_KEYS.checkedGames,
+      {}
+    );
+    const storedParticipants = loadFromStorage<Participant[]>(
+      STORAGE_KEYS.participants,
+      []
+    );
+    const storedBudget = loadFromStorage<BudgetConfig>(
+      STORAGE_KEYS.budgetConfig,
+      DEFAULT_BUDGET_CONFIG
+    );
+
+    setSelectedLottery(initialLottery);
+    setSpecialMode(Boolean(storedSpecialMode));
+    setSavedBoloes(storedBoloes);
+    setActiveBolaoId(storedActiveId ?? storedBoloes[0]?.id ?? null);
+    setCheckedMap(storedChecked);
+    setParticipants(storedParticipants);
+    setBudgetConfig(storedBudget);
+    setHydrated(true);
+
+    void fetchHistory(initialLottery, false);
+  }, [fetchHistory]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.theme, theme);
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.selectedLottery, selectedLottery);
+  }, [selectedLottery, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.specialMode, specialMode);
+  }, [specialMode, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.savedBoloes, savedBoloes);
+  }, [savedBoloes, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.activeBolaoId, activeBolaoId);
+  }, [activeBolaoId, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.checkedGames, checkedMap);
+  }, [checkedMap, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.participants, participants);
+  }, [participants, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.budgetConfig, budgetConfig);
+  }, [budgetConfig, hydrated]);
+
+  const handleSelectLotteryMode = (next: LotteryType, nextSpecial: boolean) => {
+    setSelectedLottery(next);
+    setSpecialMode(nextSpecial);
+    setFetchError(null);
+    if (!apiCache[next]) {
+      void fetchHistory(next, false);
+    }
+  };
+
+  const apiData = apiCache[selectedLottery] ?? null;
+  const fallbackSeed =
+    selectedLottery === 'quina'
+      ? SEED_QUINA_DRAWS
+      : selectedLottery === 'lotofacil'
+      ? SEED_LOTOFACIL_DRAWS
+      : SEED_MEGA_DA_VIRADA_DRAWS;
+  const draws = apiData?.draws ?? fallbackSeed;
+
+  const allStats = useMemo(
+    () => calculateHistoricalStats(draws, { lottery: selectedLottery }),
+    [draws, selectedLottery]
+  );
+  const specialStats = useMemo(() => {
+    const onlySpecial = draws.filter((d) => d.isSpecialDraw ?? d.isMegaDaVirada);
+    const seedSpecial = fallbackSeed.filter((d) => d.isSpecialDraw ?? d.isMegaDaVirada);
+    const base = onlySpecial.length > 0 ? onlySpecial : seedSpecial;
+    return calculateHistoricalStats(base, {
+      lottery: selectedLottery,
+      recentWindow: base.length || 16,
+    });
+  }, [draws, selectedLottery, fallbackSeed]);
+
+  const lotteryBoloes = useMemo(
+    () =>
+      savedBoloes.filter(
+        (b) => (b.config.lottery ?? 'megasena') === selectedLottery
+      ),
+    [savedBoloes, selectedLottery]
+  );
+
+  const activeBolao = useMemo(
+    () =>
+      lotteryBoloes.find((b) => b.id === activeBolaoId) ??
+      lotteryBoloes[0] ??
+      null,
+    [lotteryBoloes, activeBolaoId]
+  );
+
+  const activeCheckedIds = useMemo(
+    () => (activeBolao ? checkedMap[activeBolao.id] ?? [] : []),
+    [activeBolao, checkedMap]
+  );
+
+  const handleBolaoGenerated = (bolao: GeneratedBolao) => {
+    setSavedBoloes((prev) => [bolao, ...prev].slice(0, 30));
+    setActiveBolaoId(bolao.id);
+  };
+
+  const handleDeleteBolao = (id: string) => {
+    setSavedBoloes((prev) => {
+      const next = prev.filter((b) => b.id !== id);
+      if (activeBolaoId === id) {
+        const nextSame = next.find(
+          (b) => (b.config.lottery ?? 'megasena') === selectedLottery
+        );
+        setActiveBolaoId(nextSame?.id ?? null);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleGameChecked = (gameId: string) => {
+    if (!activeBolao) return;
+    setCheckedMap((prev) => {
+      const current = new Set(prev[activeBolao.id] ?? []);
+      if (current.has(gameId)) current.delete(gameId);
+      else current.add(gameId);
+      return { ...prev, [activeBolao.id]: Array.from(current) };
+    });
+  };
+
+  const handleToggleManyChecked = (gameIds: string[], checked: boolean) => {
+    if (!activeBolao) return;
+    setCheckedMap((prev) => {
+      const current = new Set(prev[activeBolao.id] ?? []);
+      for (const id of gameIds) {
+        if (checked) current.add(id);
+        else current.delete(id);
+      }
+      return { ...prev, [activeBolao.id]: Array.from(current) };
+    });
+  };
+
+  const handleApplyStrategyToGenerator = (
+    gamesCount: number,
+    numbersPerGame: number,
+    weightMode?: WeightMode
+  ) => {
+    setPresetRequest({ gamesCount, numbersPerGame, weightMode, token: Date.now() });
+    setActiveTab('generator');
+  };
+
+  const tabs: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
+    { id: 'dashboard', label: 'Dashboard', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'generator', label: 'Gerador', icon: <Dices className="h-4 w-4" /> },
+    { id: 'budget', label: 'Orçamento & Cotas', icon: <Calculator className="h-4 w-4" /> },
+    { id: 'volante', label: 'Volante no Papel', icon: <Grid3X3 className="h-4 w-4" /> },
+    { id: 'checker', label: 'Conferidor', icon: <SearchCheck className="h-4 w-4" /> },
+  ];
+
+  const sourceBadge = apiData
+    ? apiData.source === 'resultadomega'
+      ? 'ResultadoMega'
+      : apiData.source === 'loteriascaixa'
+      ? 'LoteriasCaixa API'
+      : apiData.source === 'github-mirror'
+      ? 'Espelho GitHub'
+      : 'Snapshot Offline'
+    : 'Carregando...';
+
+  const logoGradient = isLotofacil
+    ? 'from-purple-500 to-fuchsia-700'
+    : isQuina
+    ? 'from-indigo-500 to-blue-700'
+    : isVirada
+    ? 'from-amber-400 via-amber-500 to-emerald-600'
+    : 'from-emerald-500 to-teal-600';
+
+  const activeTabClass = isLotofacil
+    ? 'bg-purple-600 text-white shadow-sm'
+    : isQuina
+    ? 'bg-indigo-600 text-white shadow-sm'
+    : isVirada
+    ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-sm'
+    : 'bg-emerald-600 text-white shadow-sm';
+
+  return (
+    <>
+      <div
+        className={`no-print min-h-screen transition-colors duration-200 ${
+          isLotofacil
+            ? 'bg-[radial-gradient(ellipse_at_top,_rgba(147,51,234,0.09),_transparent_50%),_#f3f6f8] dark:bg-[radial-gradient(ellipse_at_top,_rgba(168,85,247,0.14),_transparent_50%),_#0f172a]'
+            : isQuina
+            ? 'bg-[radial-gradient(ellipse_at_top,_rgba(79,70,229,0.08),_transparent_50%),_#f3f6f8] dark:bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.14),_transparent_50%),_#0f172a]'
+            : isVirada
+            ? 'bg-[radial-gradient(ellipse_at_top,_rgba(245,158,11,0.10),_transparent_50%),_#f6f7f4] dark:bg-[radial-gradient(ellipse_at_top,_rgba(245,158,11,0.14),_transparent_50%),_#0f172a]'
+            : 'bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.09),_transparent_50%),_#f3f6f8] dark:bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.14),_transparent_50%),_#0f172a]'
+        }`}
+      >
+        {/* Header limpo, luminoso e moderno */}
+        <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 shadow-sm backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/95">
+          <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${logoGradient} text-lg font-black text-white shadow-md`}
+                >
+                  {isLotofacil ? 'LF' : isQuina ? 'Q' : isVirada ? 'V' : 'M'}
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+                      MegaBolão{' '}
+                      <span
+                        className={
+                          isLotofacil
+                            ? 'text-purple-600 dark:text-purple-400'
+                            : isQuina
+                            ? 'text-indigo-600 dark:text-indigo-400'
+                            : isVirada
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }
+                      >
+                        Analytics
+                      </span>
+                    </h1>
+                    {specialMode && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
+                        <Sparkles className="h-3 w-3" /> {spec.specialName}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {isVirada ? (
+                      <>
+                        <strong className="font-semibold text-amber-700 dark:text-amber-300">
+                          {allStats.viradaDrawsCount} edições Virada
+                        </strong>{' '}
+                        + base{' '}
+                        <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                          {allStats.totalDraws.toLocaleString('pt-BR')} concursos
+                        </strong>
+                      </>
+                    ) : isQuina && specialMode ? (
+                      <>
+                        <strong className="font-semibold text-indigo-700 dark:text-indigo-300">
+                          {allStats.viradaDrawsCount} edições São João
+                        </strong>{' '}
+                        + base{' '}
+                        <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                          {allStats.totalDraws.toLocaleString('pt-BR')} concursos
+                        </strong>
+                      </>
+                    ) : isLotofacil && specialMode ? (
+                      <>
+                        <strong className="font-semibold text-purple-700 dark:text-purple-300">
+                          {allStats.viradaDrawsCount} edições Independência
+                        </strong>{' '}
+                        + base{' '}
+                        <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                          {allStats.totalDraws.toLocaleString('pt-BR')} concursos
+                        </strong>
+                      </>
+                    ) : (
+                      <>
+                        <strong className="font-semibold text-slate-800 dark:text-slate-100">
+                          {allStats.totalDraws.toLocaleString('pt-BR')} concursos
+                        </strong>{' '}
+                        da {spec.name}
+                      </>
+                    )}{' '}
+                    • {sourceBadge}
+                    {apiData?.fromCache ? ' (cache 6h)' : ''}
+                  </p>
+                </div>
+              </div>
+
+              {/* Seletor global das 4 modalidades */}
+              <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => handleSelectLotteryMode('megasena', false)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    selectedLottery === 'megasena' && !specialMode
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-300'
+                  }`}
+                >
+                  Mega-Sena
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLotteryMode('megasena', true)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    isVirada
+                      ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-sm'
+                      : 'text-amber-700 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Mega da Virada
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLotteryMode('quina', false)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    isQuina
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-indigo-700 hover:text-indigo-800 dark:text-indigo-300 dark:hover:text-indigo-200'
+                  }`}
+                >
+                  Quina
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLotteryMode('lotofacil', false)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    isLotofacil
+                      ? 'bg-purple-600 text-white shadow-sm'
+                      : 'text-purple-700 hover:text-purple-800 dark:text-purple-300 dark:hover:text-purple-200'
+                  }`}
+                >
+                  Lotofácil
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <ShareAndPrintBar
+                activeBolao={activeBolao}
+                participants={participants}
+                compact
+              />
+              <button
+                type="button"
+                onClick={() => fetchHistory(selectedLottery, true)}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                title="Forçar atualização da API (ignora cache de 6h)"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                {refreshing ? 'Atualizando...' : 'Atualizar'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300 dark:hover:bg-slate-700"
+                title="Alternar entre tema Claro e Noturno Suave"
+              >
+                {theme === 'light' ? (
+                  <>
+                    <Moon className="h-3.5 w-3.5 text-slate-600" />
+                    Suave
+                  </>
+                ) : (
+                  <>
+                    <Sun className="h-3.5 w-3.5 text-amber-300" />
+                    Claro
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Navegação em abas */}
+          <div className="mx-auto max-w-7xl overflow-x-auto px-4 sm:px-6">
+            <nav className="flex gap-1.5 pb-2.5">
+              {tabs.map((tab) => {
+                const isActive = activeTab === tab.id;
+                const isVolante = tab.id === 'volante';
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
+                      isActive
+                        ? activeTabClass
+                        : isVolante
+                        ? 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                    }`}
+                  >
+                    {tab.icon}
+                    {tab.label}
+                    {isVolante && activeBolao && (
+                      <span
+                        className={`ml-0.5 rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                          isActive
+                            ? 'bg-white/25 text-white'
+                            : 'bg-amber-200/80 text-amber-950 dark:bg-amber-500/20 dark:text-amber-200'
+                        }`}
+                      >
+                        {activeCheckedIds.length}/{activeBolao.games.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </header>
+
+        {/* Conteúdo Principal */}
+        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+          {(apiData?.staleWarning || fetchError) && (
+            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>{apiData?.staleWarning ?? fetchError}</span>
+            </div>
+          )}
+
+          {loading && !apiData ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white py-20 text-center shadow-sm dark:border-slate-700 dark:bg-slate-800">
+              <RefreshCw className="mb-3 h-8 w-8 animate-spin text-emerald-600 dark:text-emerald-400" />
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                Carregando histórico completo da {spec.name}...
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Consultando `/api/loteria/historico?loteria={selectedLottery}` com cache de 6 horas.
+              </p>
+            </div>
+          ) : (
+            <>
+              {activeTab === 'dashboard' && (
+                <StatsDashboard
+                  lottery={selectedLottery}
+                  allStats={allStats}
+                  specialStats={specialStats}
+                  specialMode={specialMode}
+                  onToggleSpecialMode={setSpecialMode}
+                  isDark={theme === 'dark'}
+                  onQuickHighProb={() =>
+                    handleApplyStrategyToGenerator(
+                      6,
+                      spec.minNumbersPerGame,
+                      'probabilidade'
+                    )
+                  }
+                />
+              )}
+
+              {activeTab === 'generator' && (
+                <BolaoGeneratorView
+                  lottery={selectedLottery}
+                  stats={allStats}
+                  specialMode={specialMode}
+                  onToggleSpecialMode={setSpecialMode}
+                  savedBoloes={lotteryBoloes}
+                  activeBolao={activeBolao}
+                  onSelectBolao={setActiveBolaoId}
+                  onDeleteBolao={handleDeleteBolao}
+                  onBolaoGenerated={handleBolaoGenerated}
+                  onOpenVolante={() => setActiveTab('volante')}
+                  presetRequest={presetRequest}
+                />
+              )}
+
+              {activeTab === 'budget' && (
+                <BudgetAndParticipantsView
+                  lottery={selectedLottery}
+                  budgetConfig={budgetConfig}
+                  onChangeBudgetConfig={setBudgetConfig}
+                  participants={participants}
+                  onChangeParticipants={setParticipants}
+                  activeBolao={activeBolao}
+                  onApplyStrategyToGenerator={handleApplyStrategyToGenerator}
+                />
+              )}
+
+              {activeTab === 'volante' && (
+                <VolanteMirrorView
+                  bolao={activeBolao}
+                  checkedGameIds={activeCheckedIds}
+                  onToggleGameChecked={handleToggleGameChecked}
+                  onToggleManyChecked={handleToggleManyChecked}
+                  onGoToGenerator={() => setActiveTab('generator')}
+                />
+              )}
+
+              {activeTab === 'checker' && (
+                <ResultCheckerView
+                  lottery={selectedLottery}
+                  activeBolao={activeBolao}
+                  latestDraw={allStats.latestDraw}
+                  specialDraws={allStats.viradaDraws}
+                  onRefreshApi={() => fetchHistory(selectedLottery, true)}
+                  refreshing={refreshing}
+                />
+              )}
+            </>
+          )}
+        </main>
+
+        <footer className="mt-10 border-t border-slate-200 bg-white/70 py-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
+          MegaBolão Analytics • Mega-Sena, Mega da Virada, Quina &amp; Lotofácil • Dados salvos
+          localmente no seu navegador (`localStorage`). Jogue com responsabilidade (+18).
+        </footer>
+      </div>
+
+      <PrintMirrorSheet
+        bolao={activeBolao}
+        participants={participants}
+        checkedGameIds={activeCheckedIds}
+      />
+    </>
+  );
+}

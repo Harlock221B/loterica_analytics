@@ -45,6 +45,7 @@ interface StatsDashboardProps {
   onToggleSpecialMode: (val: boolean) => void;
   isDark?: boolean;
   onQuickHighProb?: () => void;
+  onOpenAnalyzer?: () => void;
 }
 
 export function StatsDashboard({
@@ -56,6 +57,7 @@ export function StatsDashboard({
   onToggleSpecialMode,
   isDark = false,
   onQuickHighProb,
+  onOpenAnalyzer,
 }: StatsDashboardProps) {
   const [mounted, setMounted] = useState(false);
   const [timeWindow, setTimeWindow] = useState<TimeWindow>(specialMode ? 'special' : 'all');
@@ -623,15 +625,29 @@ export function StatsDashboard({
                 </div>
               )}
 
-              {onQuickHighProb && (
-                <button
-                  type="button"
-                  onClick={onQuickHighProb}
-                  className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-amber-600"
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  Gerar Jogos de Maior Probabilidade
-                </button>
+              {(onQuickHighProb || onOpenAnalyzer) && (
+                <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                  {onQuickHighProb && (
+                    <button
+                      type="button"
+                      onClick={onQuickHighProb}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-amber-600"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      Gerar Jogos Elite
+                    </button>
+                  )}
+                  {onOpenAnalyzer && (
+                    <button
+                      type="button"
+                      onClick={onOpenAnalyzer}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-bold text-slate-800 shadow-sm transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                      <Target className="h-3.5 w-3.5 text-emerald-600" />
+                      Sequências &amp; Raio-X
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>

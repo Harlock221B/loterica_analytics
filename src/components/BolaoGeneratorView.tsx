@@ -15,6 +15,7 @@ import {
   Layers,
   Lock,
   RefreshCw,
+  ScanSearch,
   Sparkles,
   Target,
   Trash2,
@@ -71,6 +72,7 @@ interface BolaoGeneratorViewProps {
   onDeleteBolao: (id: string) => void;
   onUpdateBolao?: (bolao: GeneratedBolao) => void;
   onBolaoGenerated: (bolao: GeneratedBolao) => void;
+  onAnalyzeGame?: (dezenas: number[]) => void;
   onOpenVolante: () => void;
   presetRequest: {
     gamesCount: number;
@@ -121,6 +123,7 @@ export function BolaoGeneratorView({
   onDeleteBolao,
   onUpdateBolao,
   onBolaoGenerated,
+  onAnalyzeGame,
   onOpenVolante,
   presetRequest,
 }: BolaoGeneratorViewProps) {
@@ -1609,6 +1612,16 @@ export function BolaoGeneratorView({
                           Σ{game.sum} • {game.evens}P/{game.odds}I • &gt;
                           {activeSpec.antiSplitThreshold}:{game.above31}
                         </span>
+                        {onAnalyzeGame && (
+                          <button
+                            type="button"
+                            onClick={() => onAnalyzeGame(game.dezenas)}
+                            className="rounded-md p-1 text-slate-400 transition hover:bg-sky-100 hover:text-sky-700 dark:hover:bg-sky-500/20"
+                            title="Analisar este jogo no Raio-X"
+                          >
+                            <ScanSearch className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {onUpdateBolao && (
                           <div className="ml-1 inline-flex items-center gap-0.5">
                             <button

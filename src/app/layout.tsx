@@ -17,9 +17,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'MegaBolão Analytics | Mega-Sena, Mega da Virada & Quina',
+  title: 'MegaBolão Analytics | Mega-Sena, Virada, Quina, Lotofácil & Analisador',
   description:
-    'Análise estatística histórica da Mega-Sena, Mega da Virada 2026 e Quina, gerador combinatório otimizado e espelho fiel do volante da Caixa para bolões familiares.',
+    'Análise estatística histórica da Mega-Sena, Mega da Virada 2026, Quina e Lotofácil, sequências sugeridas, Raio-X analisador de probabilidades, gerador combinatório otimizado e espelho fiel do volante da Caixa.',
 };
 
 export default function RootLayout({

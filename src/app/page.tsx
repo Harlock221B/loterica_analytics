@@ -9,14 +9,17 @@ import {
   Grid3X3,
   Moon,
   RefreshCw,
+  ScanSearch,
   SearchCheck,
   Sparkles,
   Sun,
 } from 'lucide-react';
 import { BolaoGeneratorView } from '@/components/BolaoGeneratorView';
+import { BrandLogo } from '@/components/BrandLogo';
 import { BudgetAndParticipantsView } from '@/components/BudgetAndParticipantsView';
 import { PrintMirrorSheet } from '@/components/PrintMirrorSheet';
 import { ResultCheckerView } from '@/components/ResultCheckerView';
+import { SequenceAnalyzerView } from '@/components/SequenceAnalyzerView';
 import { ShareAndPrintBar } from '@/components/ShareAndPrintBar';
 import { StatsDashboard } from '@/components/StatsDashboard';
 import { VolanteMirrorView } from '@/components/VolanteMirrorView';
@@ -49,7 +52,7 @@ import type {
   WeightMode,
 } from '@/lib/types';
 
-type TabId = 'dashboard' | 'generator' | 'budget' | 'volante' | 'checker';
+type TabId = 'dashboard' | 'analyzer' | 'generator' | 'budget' | 'volante' | 'checker';
 type ThemeMode = 'light' | 'dark';
 
 export default function HomePage() {
@@ -85,6 +88,7 @@ export default function HomePage() {
     weightMode?: WeightMode;
     token: number;
   } | null>(null);
+  const [analyzerSeedNumbers, setAnalyzerSeedNumbers] = useState<number[] | null>(null);
 
   const spec = getLotterySpec(selectedLottery);
   const isVirada = selectedLottery === 'megasena' && specialMode;
@@ -472,8 +476,20 @@ export default function HomePage() {
     setActiveTab('generator');
   };
 
+  const handleAnalyzeNumbers = (numbers: number[]) => {
+    setAnalyzerSeedNumbers([...numbers]);
+    setActiveTab('analyzer');
+  };
+
+  const handleSaveFromAnalyzer = (bolao: GeneratedBolao, openVolante = false) => {
+    handleBolaoGenerated(bolao);
+    setToastMessage(`Bolão "${bolao.name}" salvo com sucesso!`);
+    if (openVolante) setActiveTab('volante');
+  };
+
   const tabs: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
     { id: 'dashboard', label: 'Dashboard', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'analyzer', label: 'Sequências & Raio-X', icon: <ScanSearch className="h-4 w-4" /> },
     { id: 'generator', label: 'Gerador', icon: <Dices className="h-4 w-4" /> },
     { id: 'budget', label: 'Orçamento & Cotas', icon: <Calculator className="h-4 w-4" /> },
     { id: 'volante', label: 'Volante no Papel', icon: <Grid3X3 className="h-4 w-4" /> },
@@ -489,14 +505,6 @@ export default function HomePage() {
       ? 'Espelho GitHub'
       : 'Snapshot Offline'
     : 'Carregando...';
-
-  const logoGradient = isLotofacil
-    ? 'from-purple-500 to-fuchsia-700'
-    : isQuina
-    ? 'from-indigo-500 to-blue-700'
-    : isVirada
-    ? 'from-amber-400 via-amber-500 to-emerald-600'
-    : 'from-emerald-500 to-teal-600';
 
   const activeTabClass = isLotofacil
     ? 'bg-purple-600 text-white shadow-sm'
@@ -524,11 +532,7 @@ export default function HomePage() {
           <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${logoGradient} text-lg font-black text-white shadow-md`}
-                >
-                  {isLotofacil ? 'LF' : isQuina ? 'Q' : isVirada ? 'V' : 'M'}
-                </div>
+                <BrandLogo lottery={selectedLottery} specialMode={specialMode} size="md" />
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h1 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
@@ -777,6 +781,20 @@ export default function HomePage() {
                       'probabilidade'
                     )
                   }
+                  onOpenAnalyzer={() => setActiveTab('analyzer')}
+                />
+              )}
+
+              {activeTab === 'analyzer' && (
+                <SequenceAnalyzerView
+                  lottery={selectedLottery}
+                  stats={allStats}
+                  allDraws={draws}
+                  specialMode={specialMode}
+                  savedBoloes={lotteryBoloes}
+                  seedNumbers={analyzerSeedNumbers}
+                  onClearSeedNumbers={() => setAnalyzerSeedNumbers(null)}
+                  onSaveBolao={handleSaveFromAnalyzer}
                 />
               )}
 
@@ -792,6 +810,7 @@ export default function HomePage() {
                   onDeleteBolao={handleDeleteBolao}
                   onUpdateBolao={handleUpdateBolao}
                   onBolaoGenerated={handleBolaoGenerated}
+                  onAnalyzeGame={handleAnalyzeNumbers}
                   onOpenVolante={() => setActiveTab('volante')}
                   presetRequest={presetRequest}
                 />

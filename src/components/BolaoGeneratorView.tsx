@@ -6,14 +6,21 @@ import {
   ArrowRight,
   Ban,
   BarChart2,
+  Check,
   Dices,
+  Edit3,
+  FileText,
   Filter,
   Info,
+  Layers,
   Lock,
+  RefreshCw,
   Sparkles,
   Target,
   Trash2,
   Trophy,
+  Unlock,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -30,12 +37,21 @@ import {
   getMaxPerRow,
   getMinAbove31,
   getSumBounds,
+  recomputeBolaoMetrics,
+  regenerateSingleGame,
+  regenerateUnlockedGames,
 } from '@/lib/generator';
+import { buildBolaoFromGameLists, parseManualGamesText } from '@/lib/manualImport';
 import {
   analyzeBolaoProbabilities,
   formatProbabilityPct,
 } from '@/lib/probability';
 import { formatPad2 } from '@/lib/storage';
+import {
+  generateMathematicalWheel,
+  getWheelPresets,
+  type WheelResult,
+} from '@/lib/wheeling';
 import type {
   GeneratedBolao,
   GeneratorFilters,
@@ -53,6 +69,7 @@ interface BolaoGeneratorViewProps {
   activeBolao: GeneratedBolao | null;
   onSelectBolao: (id: string) => void;
   onDeleteBolao: (id: string) => void;
+  onUpdateBolao?: (bolao: GeneratedBolao) => void;
   onBolaoGenerated: (bolao: GeneratedBolao) => void;
   onOpenVolante: () => void;
   presetRequest: {
@@ -102,6 +119,7 @@ export function BolaoGeneratorView({
   activeBolao,
   onSelectBolao,
   onDeleteBolao,
+  onUpdateBolao,
   onBolaoGenerated,
   onOpenVolante,
   presetRequest,
@@ -111,6 +129,7 @@ export function BolaoGeneratorView({
   const isLotofacil = lottery === 'lotofacil';
   const isVirada = lottery === 'megasena' && specialMode;
 
+  const [genMode, setGenMode] = useState<'stats' | 'wheel' | 'manual'>('stats');
   const [bolaoName, setBolaoName] = useState('');
   const [gamesCount, setGamesCount] = useState<number>(presetRequest?.gamesCount ?? 6);
   const [numbersPerGame, setNumbersPerGame] = useState<number>(
@@ -127,6 +146,160 @@ export function BolaoGeneratorView({
   const [pickerTool, setPickerTool] = useState<'fixed' | 'excluded'>('fixed');
   const [error, setError] = useState<string | null>(null);
   const [lastPresetToken, setLastPresetToken] = useState<number>(presetRequest?.token ?? 0);
+
+  // Estados do Fechamento Matemático
+  const wheelPresets = useMemo(() => getWheelPresets(lottery), [lottery]);
+  const [selectedWheelPresetId, setSelectedWheelPresetId] = useState<string>(
+    wheelPresets[0]?.id ?? ''
+  );
+  const [wheelPool, setWheelPool] = useState<number[]>([]);
+  const [wheelMaxGames, setWheelMaxGames] = useState<number>(20);
+  const [wheelResult, setWheelResult] = useState<WheelResult | null>(null);
+  const [wheelError, setWheelError] = useState<string | null>(null);
+
+  // Estados de Importação Manual
+  const [manualText, setManualText] = useState('');
+  const [manualName, setManualName] = useState('');
+  const [manualQuotas, setManualQuotas] = useState<number>(6);
+
+  // Estado de edição individual de um jogo
+  const [editingGame, setEditingGame] = useState<{
+    id: string;
+    index: number;
+    targetK: number;
+    dezenas: number[];
+  } | null>(null);
+
+  useEffect(() => {
+    setSelectedWheelPresetId(wheelPresets[0]?.id ?? '');
+    setWheelPool([]);
+    setWheelResult(null);
+    setWheelError(null);
+    setManualText('');
+    setEditingGame(null);
+  }, [lottery, wheelPresets]);
+
+  const activeWheelPreset =
+    wheelPresets.find((p) => p.id === selectedWheelPresetId) ?? wheelPresets[0];
+
+  const manualParsed = useMemo(
+    () => (manualText.trim() ? parseManualGamesText(manualText, lottery) : null),
+    [manualText, lottery]
+  );
+
+  const handleSelectTopEliteForWheel = () => {
+    const count = activeWheelPreset?.defaultPool ?? Math.min(spec.totalBalls, spec.minNumbersPerGame + 3);
+    const topNums = stats.topProbable
+      .slice(0, count)
+      .map((m) => m.dezena)
+      .sort((a, b) => a - b);
+    setWheelPool(topNums);
+    setWheelResult(null);
+    setWheelError(null);
+  };
+
+  const toggleWheelNumber = (num: number) => {
+    setWheelError(null);
+    setWheelResult(null);
+    setWheelPool((prev) => {
+      if (prev.includes(num)) return prev.filter((n) => n !== num);
+      if (prev.length >= (activeWheelPreset?.maxPool ?? 20)) {
+        setWheelError(
+          `Este preset suporta até ${activeWheelPreset?.maxPool ?? 20} dezenas no grupo.`
+        );
+        return prev;
+      }
+      return [...prev, num].sort((a, b) => a - b);
+    });
+  };
+
+  const handleRunWheel = () => {
+    if (!activeWheelPreset) return;
+    setWheelError(null);
+    try {
+      const res = generateMathematicalWheel({
+        lottery,
+        pool: wheelPool,
+        k: activeWheelPreset.k,
+        guaranteeHits: activeWheelPreset.guaranteeHits,
+        ifHits: activeWheelPreset.ifHits,
+        maxGames: wheelMaxGames,
+      });
+      setWheelResult(res);
+    } catch (err) {
+      setWheelError(
+        err instanceof Error ? err.message : 'Erro ao calcular fechamento matemático.'
+      );
+    }
+  };
+
+  const handleSaveWheelAsBolao = () => {
+    if (!wheelResult || wheelResult.games.length === 0) return;
+    const bolao = buildBolaoFromGameLists({
+      lottery,
+      name:
+        bolaoName.trim() ||
+        `Fechamento ${spec.name} ${activeWheelPreset?.shortLabel ?? ''} (${wheelResult.poolSize} dez.)`,
+      gamesDezenas: wheelResult.games,
+      quotasCount,
+      viradaMode: specialMode,
+      stats,
+      sourceLabel: `Fechamento matemático (${wheelResult.coveragePct}% coberto)`,
+    });
+    onBolaoGenerated(bolao);
+  };
+
+  const handleImportManualBolao = () => {
+    if (!manualParsed || manualParsed.validGames.length === 0) return;
+    try {
+      const bolao = buildBolaoFromGameLists({
+        lottery,
+        name:
+          manualName.trim() ||
+          `Bolão Manual ${spec.name} (${manualParsed.validGames.length} jogos)`,
+        gamesDezenas: manualParsed.validGames,
+        quotasCount: manualQuotas,
+        viradaMode: specialMode,
+        stats,
+        sourceLabel: 'Jogos importados manualmente',
+      });
+      onBolaoGenerated(bolao);
+      setManualText('');
+      setManualName('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao importar jogos.');
+    }
+  };
+
+  const handleToggleLockGame = (gameId: string) => {
+    if (!activeBolao || !onUpdateBolao) return;
+    const nextGames = activeBolao.games.map((g) =>
+      g.id === gameId ? { ...g, locked: !g.locked } : g
+    );
+    onUpdateBolao({ ...activeBolao, games: nextGames });
+  };
+
+  const handleRegenerateOne = (gameId: string) => {
+    if (!activeBolao || !onUpdateBolao) return;
+    onUpdateBolao(regenerateSingleGame(activeBolao, gameId, stats));
+  };
+
+  const handleRegenerateUnlocked = () => {
+    if (!activeBolao || !onUpdateBolao) return;
+    onUpdateBolao(regenerateUnlockedGames(activeBolao, stats));
+  };
+
+  const handleSaveEditedGame = () => {
+    if (!activeBolao || !onUpdateBolao || !editingGame) return;
+    if (editingGame.dezenas.length !== editingGame.targetK) return;
+    const nextGames = activeBolao.games.map((g) =>
+      g.id === editingGame.id
+        ? { ...g, dezenas: [...editingGame.dezenas].sort((a, b) => a - b), locked: true }
+        : g
+    );
+    onUpdateBolao(recomputeBolaoMetrics({ ...activeBolao, games: nextGames }, stats));
+    setEditingGame(null);
+  };
 
   useEffect(() => {
     setNumbersPerGame((prev) =>
@@ -290,6 +463,331 @@ export function BolaoGeneratorView({
 
   return (
     <div className="space-y-6">
+      {/* Sub-abas do Gerador */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+        <button
+          type="button"
+          onClick={() => setGenMode('stats')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm ${
+            genMode === 'stats'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+          }`}
+        >
+          <Dices className="h-4 w-4" />
+          Gerador Estatístico
+        </button>
+        <button
+          type="button"
+          onClick={() => setGenMode('wheel')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm ${
+            genMode === 'wheel'
+              ? 'bg-amber-500 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+          }`}
+        >
+          <Layers className="h-4 w-4" />
+          Fechamento Matemático
+        </button>
+        <button
+          type="button"
+          onClick={() => setGenMode('manual')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm ${
+            genMode === 'manual'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+          }`}
+        >
+          <FileText className="h-4 w-4" />
+          Importar Jogos Manuais
+        </button>
+      </div>
+
+      {genMode === 'wheel' && activeWheelPreset && (
+        <div className={cardClass}>
+          <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">
+                <Layers className="h-5 w-5 text-amber-500" />
+                Fechamento Matemático (Desdobramento) — {spec.name}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Escolha um grupo de dezenas e gere o menor conjunto de jogos simples que{' '}
+                <strong>garante</strong> a premiação se as sorteadas caírem no seu grupo.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSelectTopEliteForWheel}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-amber-600"
+            >
+              <Zap className="h-3.5 w-3.5" />
+              Usar Top {activeWheelPreset.defaultPool} Elite
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-5">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Garantia do Fechamento
+                </label>
+                <div className="space-y-2">
+                  {wheelPresets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedWheelPresetId(preset.id);
+                        setWheelResult(null);
+                        setWheelError(null);
+                      }}
+                      className={`w-full rounded-xl border p-3 text-left transition ${
+                        activeWheelPreset.id === preset.id
+                          ? 'border-amber-400 bg-amber-50 dark:border-amber-500/60 dark:bg-amber-500/15'
+                          : 'border-slate-200 bg-slate-50 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-900 dark:text-white">
+                        <span>{preset.label}</span>
+                        <span className="rounded bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-950 dark:bg-amber-500/20 dark:text-amber-300">
+                          {preset.minPool}–{preset.maxPool} dez.
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                        {preset.description}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <span>Limite máx. de jogos</span>
+                  <span className="font-mono font-bold text-amber-600">{wheelMaxGames}</span>
+                </div>
+                <input
+                  type="range"
+                  min={4}
+                  max={50}
+                  value={wheelMaxGames}
+                  onChange={(e) => setWheelMaxGames(Number(e.target.value))}
+                  className="w-full accent-amber-500"
+                />
+              </div>
+
+              {wheelError && (
+                <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200">
+                  {wheelError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleRunWheel}
+                disabled={wheelPool.length < activeWheelPreset.k}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 py-3 text-sm font-extrabold text-white shadow-md transition hover:brightness-105 disabled:opacity-40"
+              >
+                <Layers className="h-4 w-4" />
+                Calcular Fechamento ({wheelPool.length}/{activeWheelPreset.maxPool} dez.)
+              </button>
+
+              {wheelResult && (
+                <div className="space-y-3 rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 dark:border-emerald-500/40 dark:bg-emerald-500/10">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                      {wheelResult.exactVerification
+                        ? 'Cobertura Matemática EXATA'
+                        : 'Cobertura Estimada (amostra 2.500)'}
+                    </span>
+                    <span className="font-mono text-lg font-black text-emerald-700 dark:text-emerald-300">
+                      {wheelResult.coveragePct.toFixed(1).replace('.', ',')}%
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 font-mono text-xs">
+                    <div className="rounded-lg bg-white p-2 dark:bg-slate-800">
+                      <div className="text-[10px] text-slate-500">Jogos gerados</div>
+                      <div className="font-extrabold text-slate-900 dark:text-white">
+                        {wheelResult.games.length}x {activeWheelPreset.k} dez.
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white p-2 dark:bg-slate-800">
+                      <div className="text-[10px] text-slate-500">Custo total</div>
+                      <div className="font-extrabold text-amber-700 dark:text-amber-300">
+                        {formatBRL(wheelResult.cost)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-slate-700 dark:text-slate-300">
+                    Cenários cobertos:{' '}
+                    <strong>
+                      {wheelResult.coveredScenarios.toLocaleString('pt-BR')}/
+                      {wheelResult.totalScenarios.toLocaleString('pt-BR')}
+                    </strong>
+                    {wheelResult.truncated && ' (aumente o limite de jogos para atingir 100%)'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSaveWheelAsBolao}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-500"
+                  >
+                    <Check className="h-4 w-4" />
+                    Salvar Fechamento como Bolão Ativo
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-7">
+              <div className="mb-2 flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  Selecione de {activeWheelPreset.minPool} a {activeWheelPreset.maxPool}{' '}
+                  dezenas ({wheelPool.length} marcadas)
+                </span>
+                {wheelPool.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWheelPool([]);
+                      setWheelResult(null);
+                    }}
+                    className="font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                  >
+                    Limpar grupo
+                  </button>
+                )}
+              </div>
+              <div
+                className={`grid gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900 ${
+                  spec.gridCols === 5 ? 'mx-auto max-w-xs grid-cols-5' : 'grid-cols-10'
+                }`}
+              >
+                {Array.from({ length: spec.totalBalls }, (_, i) => {
+                  const num = i + 1;
+                  const active = wheelPool.includes(num);
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => toggleWheelNumber(num)}
+                      className={`flex aspect-square items-center justify-center rounded-md border font-mono text-xs font-bold transition ${
+                        active
+                          ? 'border-amber-600 bg-amber-500 text-white shadow-sm'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {formatPad2(num)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {genMode === 'manual' && (
+        <div className={cardClass}>
+          <h2 className="mb-1 flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">
+            <FileText className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+            Importar Jogos Manuais (WhatsApp / Papel) — {spec.name}
+          </h2>
+          <p className="mb-4 text-xs text-slate-500 dark:text-slate-400">
+            Cole 1 jogo por linha (aceita espaços, traços, vírgulas ou formato{' '}
+            <code>Jogo 01: 04 12 23 38 47 59</code>). Todos os jogos serão validados para
+            visualização no Volante e Conferidor.
+          </p>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="space-y-3 lg:col-span-7">
+              <textarea
+                rows={7}
+                value={manualText}
+                onChange={(e) => setManualText(e.target.value)}
+                placeholder={
+                  isLotofacil
+                    ? 'Ex.:\n01 02 03 05 06 08 10 12 13 15 17 19 20 22 24\nJogo 02: 01, 04, 05, 07, 09, 10, 11, 14, 15, 16, 18, 20, 21, 23, 25'
+                    : isQuina
+                    ? 'Ex.:\n05 18 32 49 71\nJogo 02: 02 - 14 - 38 - 55 - 79'
+                    : 'Ex.:\n04 12 23 38 47 59\nJogo 02: 07 - 15 - 28 - 34 - 46 - 58'
+                }
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+              />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <input
+                  type="text"
+                  value={manualName}
+                  onChange={(e) => setManualName(e.target.value)}
+                  placeholder="Nome do bolão (opcional)"
+                  className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={manualQuotas}
+                  onChange={(e) =>
+                    setManualQuotas(Math.max(1, Math.min(100, Number(e.target.value) || 1)))
+                  }
+                  placeholder="Cotas"
+                  className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 lg:col-span-5 dark:border-slate-700 dark:bg-slate-900">
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  Pré-validação em tempo real
+                </div>
+                {!manualParsed ? (
+                  <p className="text-xs text-slate-400">
+                    Cole suas dezenas ao lado para validar automaticamente.
+                  </p>
+                ) : (
+                  <>
+                    <div className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                      {manualParsed.validGames.length}{' '}
+                      {manualParsed.validGames.length === 1 ? 'jogo válido' : 'jogos válidos'}
+                      {manualParsed.detectedK ? ` (padrão: ${manualParsed.detectedK} dez.)` : ''}
+                    </div>
+                    {manualParsed.errors.length > 0 && (
+                      <div className="max-h-24 space-y-1 overflow-y-auto rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+                        {manualParsed.errors.map((err, i) => (
+                          <div key={i}>• {err}</div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="max-h-28 space-y-1 overflow-y-auto font-mono text-[11px]">
+                      {manualParsed.validGames.slice(0, 8).map((g, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded bg-white px-2 py-1 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          #{formatPad2(idx + 1)}: {g.map(formatPad2).join(' ')}
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={!manualParsed || manualParsed.validGames.length === 0}
+                onClick={handleImportManualBolao}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-40"
+              >
+                <Check className="h-4 w-4" />
+                Criar Bolão com estes Jogos
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {genMode === 'stats' && (
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Coluna de Configuração */}
         <div className="space-y-5 xl:col-span-7">
@@ -775,6 +1273,7 @@ export function BolaoGeneratorView({
           </div>
         </div>
       </div>
+      )}
 
       {/* Resumo do Bolão Ativo + Probabilidades + Mapa de Calor */}
       {activeBolao && (
@@ -1022,9 +1521,22 @@ export function BolaoGeneratorView({
             {/* Lista de jogos */}
             <div className="lg:col-span-7">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Jogos Gerados ({activeBolao.games.length})
-                </h4>
+                <div className="flex items-center gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Jogos Gerados ({activeBolao.games.length})
+                  </h4>
+                  {onUpdateBolao && (
+                    <button
+                      type="button"
+                      onClick={handleRegenerateUnlocked}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+                      title="Regera apenas os jogos destravados, preservando os travados"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Regerar Destravados
+                    </button>
+                  )}
+                </div>
                 <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[10px] dark:border-slate-700 dark:bg-slate-900">
                   <button
                     type="button"
@@ -1057,7 +1569,11 @@ export function BolaoGeneratorView({
                   return (
                     <div
                       key={game.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-900/70"
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 ${
+                        game.locked
+                          ? 'border-amber-300 bg-amber-50/50 dark:border-amber-500/40 dark:bg-amber-500/10'
+                          : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900/70'
+                      }`}
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="mr-1 font-mono text-xs font-extrabold text-slate-500 dark:text-amber-300">
@@ -1093,11 +1609,134 @@ export function BolaoGeneratorView({
                           Σ{game.sum} • {game.evens}P/{game.odds}I • &gt;
                           {activeSpec.antiSplitThreshold}:{game.above31}
                         </span>
+                        {onUpdateBolao && (
+                          <div className="ml-1 inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleLockGame(game.id)}
+                              className={`rounded-md p-1 transition ${
+                                game.locked
+                                  ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-500/30 dark:text-amber-200'
+                                  : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700'
+                              }`}
+                              title={game.locked ? 'Destravar jogo' : 'Travar jogo'}
+                            >
+                              {game.locked ? (
+                                <Lock className="h-3.5 w-3.5" />
+                              ) : (
+                                <Unlock className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingGame({
+                                  id: game.id,
+                                  index: game.index,
+                                  targetK: game.dezenas.length,
+                                  dezenas: [...game.dezenas],
+                                })
+                              }
+                              className="rounded-md p-1 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700"
+                              title="Editar dezenas deste jogo"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRegenerateOne(game.id)}
+                              className="rounded-md p-1 text-slate-400 transition hover:bg-emerald-100 hover:text-emerald-700 dark:hover:bg-emerald-500/20"
+                              title="Trocar / regerar apenas este jogo"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
                 })}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de edição manual de 1 jogo */}
+      {editingGame && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+          onClick={() => setEditingGame(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                Editar Jogo #{formatPad2(editingGame.index)} ({editingGame.dezenas.length}/
+                {editingGame.targetK} dez.)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingGame(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div
+              className={`grid gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900 ${
+                activeSpec.gridCols === 5 ? 'mx-auto max-w-xs grid-cols-5' : 'grid-cols-10'
+              }`}
+            >
+              {Array.from({ length: activeSpec.totalBalls }, (_, i) => {
+                const num = i + 1;
+                const selected = editingGame.dezenas.includes(num);
+                return (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() =>
+                      setEditingGame((prev) => {
+                        if (!prev) return null;
+                        if (prev.dezenas.includes(num)) {
+                          return { ...prev, dezenas: prev.dezenas.filter((n) => n !== num) };
+                        }
+                        if (prev.dezenas.length >= prev.targetK) return prev;
+                        return {
+                          ...prev,
+                          dezenas: [...prev.dezenas, num].sort((a, b) => a - b),
+                        };
+                      })
+                    }
+                    className={`flex aspect-square items-center justify-center rounded-md border font-mono text-[11px] font-bold transition ${
+                      selected
+                        ? 'border-emerald-700 bg-emerald-600 text-white shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    {formatPad2(num)}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingGame(null)}
+                className="flex-1 rounded-xl border border-slate-300 py-2 text-xs font-bold text-slate-700 dark:border-slate-600 dark:text-slate-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={editingGame.dezenas.length !== editingGame.targetK}
+                onClick={handleSaveEditedGame}
+                className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-extrabold text-white transition hover:bg-emerald-500 disabled:opacity-40"
+              >
+                Salvar Jogo ({editingGame.dezenas.length}/{editingGame.targetK})
+              </button>
             </div>
           </div>
         </div>

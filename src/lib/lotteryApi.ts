@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { getLotterySpec } from './bolaoRules';
 import {
@@ -36,7 +37,9 @@ const LOTOFACIL_LATEST_URL =
   'https://loteriascaixa-api.herokuapp.com/api/lotofacil/latest';
 
 export const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 horas
-const CACHE_DIR = path.join(process.cwd(), '.cache');
+const CACHE_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'megabolao-cache')
+  : path.join(process.cwd(), '.cache');
 
 function getCacheFile(lottery: LotteryType): string {
   return path.join(CACHE_DIR, `${lottery}-historico.json`);

@@ -1,5 +1,6 @@
 import { formatBRL, getLotterySpec, splitGamesIntoReceipts } from './bolaoRules';
-import type { GeneratedBolao, Participant } from './types';
+import { generatePixPayload } from './pix';
+import type { GeneratedBolao, Participant, PixConfig } from './types';
 
 export const STORAGE_KEYS = {
   theme: 'megabolao_v3_theme',
@@ -8,7 +9,9 @@ export const STORAGE_KEYS = {
   savedBoloes: 'megabolao_v1_saved_boloes',
   activeBolaoId: 'megabolao_v1_active_bolao_id',
   checkedGames: 'megabolao_v1_checked_games', // Record<bolaoId, string[]>
-  participants: 'megabolao_v1_participants',
+  participants: 'megabolao_v1_participants', // legado (migrado automaticamente)
+  participantsByBolao: 'megabolao_v2_participants_by_bolao', // Record<bolaoId, Participant[]>
+  pixConfig: 'megabolao_v2_pix_config',
   budgetConfig: 'megabolao_v1_budget',
 } as const;
 
@@ -52,7 +55,8 @@ export function formatPad2(n: number): string {
 
 export function formatWhatsAppShareText(
   bolao: GeneratedBolao,
-  participants: Participant[]
+  participants: Participant[],
+  pixConfig?: PixConfig
 ): string {
   const spec = getLotterySpec(bolao.config.lottery ?? 'megasena');
   const lines: string[] = [];
@@ -98,6 +102,27 @@ export function formatWhatsAppShareText(
         `• ${p.name} — ${p.quotas} ${p.quotas === 1 ? 'cota' : 'cotas'} (${status}${p.paid ? ` - ${method}` : ''})`
       );
     });
+  }
+
+  if (pixConfig && pixConfig.key.trim()) {
+    const payload = generatePixPayload({
+      key: pixConfig.key,
+      merchantName: pixConfig.beneficiary || 'ORGANIZADOR BOLAO',
+      merchantCity: pixConfig.city || 'SAO PAULO',
+      amount: bolao.costPerQuota,
+      txid: bolao.id.replace(/[^a-zA-Z0-9]/g, '').slice(-15) || 'MEGABOLAO',
+    });
+    lines.push('');
+    lines.push('💸 *PAGAMENTO VIA PIX (1 COTA)*');
+    lines.push(`• Chave Pix: ${pixConfig.key.trim()}`);
+    if (pixConfig.beneficiary.trim()) {
+      lines.push(`• Favorecido: ${pixConfig.beneficiary.trim()}`);
+    }
+    lines.push(`• Valor por cota: *${formatBRL(bolao.costPerQuota)}*`);
+    if (payload) {
+      lines.push('• Pix Copia e Cola:');
+      lines.push(payload);
+    }
   }
 
   lines.push('');

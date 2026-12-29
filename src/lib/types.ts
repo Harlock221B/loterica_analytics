@@ -17,6 +17,7 @@ export interface LotterySpec {
   simpleBetPrice: number; // 6.0 | 3.0 | 3.5
   minBolaoReceiptPrice: number; // 18.0 | 15.0 | 14.0
   maxGamesPerReceipt: number; // 10 | 10 | 10
+  gamesPerSheet: number; // 3 (Mega/Lotofácil) | 5 (Quina)
   expectedAppearancePct: number; // 10.0 | 6.25 | 60.0
   expectedCycleDraws: number; // 10 | 16 | 1.67
 }
@@ -116,6 +117,60 @@ export interface NumberMetric {
   probabilityScorePct: number; // score composto 0..99.9%
 }
 
+export interface RepeatDistributionBucket {
+  repeats: number;
+  count: number;
+  percentage: number;
+}
+
+export interface CycleStats {
+  cycleNumber: number;
+  drawsInCycle: number;
+  missingNumbers: number[];
+  avgCycleLength: number;
+  totalCompletedCycles: number;
+}
+
+export interface GridLineDistribution {
+  index: number;
+  label: string;
+  count: number;
+  avgPerDraw: number;
+  pct: number;
+}
+
+export interface QuadrantDistribution {
+  id: string;
+  label: string;
+  count: number;
+  avgPerDraw: number;
+  pct: number;
+}
+
+export interface EndingDistribution {
+  digit: number;
+  label: string;
+  count: number;
+  pct: number;
+}
+
+export interface StructuralAverages {
+  avgPrimes: number;
+  avgFrame: number;
+  avgCore: number;
+  avgFibonacci: number;
+  avgAboveThreshold: number;
+}
+
+export interface MomentumMetric {
+  dezena: number;
+  recentRatePct: number;
+  globalRatePct: number;
+  deltaPct: number;
+  delay: number;
+  globalFreq: number;
+}
+
 export interface HistoricalStats {
   lottery: LotteryType;
   totalBalls: number;
@@ -131,6 +186,7 @@ export interface HistoricalStats {
   pairMatrix: number[][]; // totalBalls x totalBalls
   maxPairFreq: number;
   topPairs: PairAffinityMetric[];
+  topPartnersByNumber: Record<number, PairAffinityMetric[]>;
   drawBitTriples: Uint32Array; // [b0, b1, b2, ...] cobrindo dezenas 1..90
   sumMean: number;
   sumStdDev: number;
@@ -141,6 +197,16 @@ export interface HistoricalStats {
   sumMax: number;
   sumHistogram: SumBucket[];
   evenOddDistribution: EvenOddBucket[];
+  repeatDistribution: RepeatDistributionBucket[];
+  avgRepeatsFromPrev: number;
+  latestDrawRepeats: number | null;
+  currentCycle: CycleStats;
+  rowDistribution: GridLineDistribution[];
+  colDistribution: GridLineDistribution[];
+  quadrantDistribution: QuadrantDistribution[];
+  endingDistribution: EndingDistribution[];
+  structuralAverages: StructuralAverages;
+  momentumRanking: MomentumMetric[];
   drawnCombinations: Set<string>;
   drawnMasks: bigint[];
   viradaDrawsCount: number; // total de concursos especiais (Virada / São João)
@@ -161,6 +227,13 @@ export interface GeneratedGame {
   relaxedOverlapUsed: number;
   usedFallbackRelaxation: boolean;
   affinityScorePct?: number;
+  locked?: boolean;
+}
+
+export interface PixConfig {
+  key: string;
+  beneficiary: string;
+  city: string;
 }
 
 export interface GeneratedBolao {

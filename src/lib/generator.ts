@@ -1,18 +1,30 @@
 import { getLotterySpec, getPriceRule } from './bolaoRules';
 import { computeGameAffinityScore, numbersToBitTriple } from './probability';
 import type {
+  CycleStats,
+  EndingDistribution,
   EvenOddBucket,
   GeneratedBolao,
   GeneratedGame,
   GeneratorConfig,
+  GridLineDistribution,
   HistoricalStats,
   LotteryType,
   MegaSenaDraw,
+  MomentumMetric,
   NumberMetric,
   PairAffinityMetric,
+  QuadrantDistribution,
+  RepeatDistributionBucket,
+  StructuralAverages,
   SumBucket,
   WeightMode,
 } from './types';
+
+const PRIMES_SET = new Set<number>([
+  2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79,
+]);
+const FIBONACCI_SET = new Set<number>([1, 2, 3, 5, 8, 13, 21, 34, 55]);
 
 export const TOTAL_BALLS = 60; // padrão Mega-Sena (mantido por retrocompatibilidade)
 export const RECENT_WINDOW = 100;
@@ -102,6 +114,32 @@ export function calculateHistoricalStats(
   const drawnMasks: bigint[] = [];
   const viradaDraws: MegaSenaDraw[] = [];
 
+  // Estruturas das novas análises estatísticas
+  const repeatCountsMap = new Map<number, number>();
+  let totalRepeatsSum = 0;
+  let totalRepeatTransitions = 0;
+  let latestDrawRepeats: number | null = null;
+  let prevDrawSet: Set<number> | null = null;
+
+  const rowCounts = new Array<number>(spec.gridRows).fill(0);
+  const colCounts = new Array<number>(spec.gridCols).fill(0);
+  const quadCounts = [0, 0, 0, 0]; // Q1, Q2, Q3, Q4
+  const endingCounts = new Array<number>(10).fill(0);
+  let sumPrimes = 0;
+  let sumFrame = 0;
+  let sumCore = 0;
+  let sumFibonacci = 0;
+  let sumAboveThreshold = 0;
+
+  const halfRows = spec.gridRows / 2;
+  const halfCols = spec.gridCols / 2;
+
+  // Rastreamento de ciclos completos
+  let cycleSeen = new Set<number>();
+  let cycleNumber = 1;
+  let drawsInCycle = 0;
+  const completedCycleLengths: number[] = [];
+
   const recentStartIdx = Math.max(0, totalDraws - recentWindow);
 
   for (let i = 0; i < totalDraws; i++) {
@@ -123,9 +161,16 @@ export function calculateHistoricalStats(
 
     let sum = 0;
     let evens = 0;
+    let repeatsFromPrev = 0;
+    const currentSet = new Set<number>();
 
     for (let a = 0; a < nums.length; a++) {
       const n = nums[a];
+      currentSet.add(n);
+      if (prevDrawSet && prevDrawSet.has(n)) {
+        repeatsFromPrev += 1;
+      }
+
       const idx = n - 1;
       if (idx < 0 || idx >= totalBalls) continue;
       globalFreq[idx] += 1;
@@ -140,6 +185,24 @@ export function calculateHistoricalStats(
       sum += n;
       if (n % 2 === 0) evens += 1;
 
+      const row = Math.floor(idx / spec.gridCols);
+      const col = idx % spec.gridCols;
+      if (row >= 0 && row < spec.gridRows) rowCounts[row] += 1;
+      if (col >= 0 && col < spec.gridCols) colCounts[col] += 1;
+      const q = (row < halfRows ? 0 : 2) + (col < halfCols ? 0 : 1);
+      quadCounts[q] += 1;
+      endingCounts[n % 10] += 1;
+
+      if (PRIMES_SET.has(n)) sumPrimes += 1;
+      if (FIBONACCI_SET.has(n)) sumFibonacci += 1;
+      if (n > spec.antiSplitThreshold) sumAboveThreshold += 1;
+      const isFrame =
+        row === 0 || row === spec.gridRows - 1 || col === 0 || col === spec.gridCols - 1;
+      if (isFrame) sumFrame += 1;
+      else sumCore += 1;
+
+      cycleSeen.add(n);
+
       for (let b = a + 1; b < nums.length; b++) {
         const idxB = nums[b] - 1;
         if (idxB >= 0 && idxB < totalBalls) {
@@ -147,6 +210,27 @@ export function calculateHistoricalStats(
           pairMatrix[idxB][idx] += 1;
         }
       }
+    }
+
+    if (prevDrawSet !== null) {
+      repeatCountsMap.set(
+        repeatsFromPrev,
+        (repeatCountsMap.get(repeatsFromPrev) ?? 0) + 1
+      );
+      totalRepeatsSum += repeatsFromPrev;
+      totalRepeatTransitions += 1;
+      if (i === totalDraws - 1) {
+        latestDrawRepeats = repeatsFromPrev;
+      }
+    }
+    prevDrawSet = currentSet;
+
+    drawsInCycle += 1;
+    if (cycleSeen.size >= totalBalls) {
+      completedCycleLengths.push(drawsInCycle);
+      cycleSeen = new Set<number>();
+      cycleNumber += 1;
+      drawsInCycle = 0;
     }
 
     sums.push(sum);
@@ -175,6 +259,27 @@ export function calculateHistoricalStats(
   const topPairs = allPairs
     .sort((p1, p2) => p2.count - p1.count || p1.a - p2.a || p1.b - p2.b)
     .slice(0, 12);
+
+  const topPartnersByNumber: Record<number, PairAffinityMetric[]> = {};
+  for (let a = 0; a < totalBalls; a++) {
+    const partners: PairAffinityMetric[] = [];
+    for (let b = 0; b < totalBalls; b++) {
+      if (a === b) continue;
+      const count = pairMatrix[a][b];
+      if (count > 0) {
+        partners.push({
+          a: a + 1,
+          b: b + 1,
+          count,
+          ratePct:
+            totalDraws > 0 ? Number(((count / totalDraws) * 100).toFixed(2)) : 0,
+        });
+      }
+    }
+    topPartnersByNumber[a + 1] = partners
+      .sort((p1, p2) => p2.count - p1.count || p1.b - p2.b)
+      .slice(0, 5);
+  }
 
   const delays: number[] = [];
   const cyclePressures: number[] = [];
@@ -335,6 +440,107 @@ export function calculateHistoricalStats(
       lottery === 'lotofacil' ? b.evens <= 12 && b.odds <= 13 : true
     );
 
+  const repeatDistribution: RepeatDistributionBucket[] = Array.from(
+    repeatCountsMap.entries()
+  )
+    .sort((a, b) => a[0] - b[0])
+    .map(([repeats, count]) => ({
+      repeats,
+      count,
+      percentage:
+        totalRepeatTransitions > 0
+          ? Number(((count / totalRepeatTransitions) * 100).toFixed(1))
+          : 0,
+    }));
+  const avgRepeatsFromPrev =
+    totalRepeatTransitions > 0
+      ? Number((totalRepeatsSum / totalRepeatTransitions).toFixed(2))
+      : 0;
+
+  const missingNumbers: number[] = [];
+  for (let n = 1; n <= totalBalls; n++) {
+    if (!cycleSeen.has(n)) missingNumbers.push(n);
+  }
+  const avgCycleLength =
+    completedCycleLengths.length > 0
+      ? Number(
+          (
+            completedCycleLengths.reduce((acc, v) => acc + v, 0) /
+            completedCycleLengths.length
+          ).toFixed(1)
+        )
+      : totalDraws;
+  const currentCycle: CycleStats = {
+    cycleNumber,
+    drawsInCycle,
+    missingNumbers,
+    avgCycleLength,
+    totalCompletedCycles: completedCycleLengths.length,
+  };
+
+  const totalBallEvents = Math.max(1, totalDraws * drawnBalls);
+  const rowDistribution: GridLineDistribution[] = rowCounts.map((count, r) => {
+    const start = String(r * spec.gridCols + 1).padStart(2, '0');
+    const end = String((r + 1) * spec.gridCols).padStart(2, '0');
+    return {
+      index: r + 1,
+      label: `L${r + 1} (${start}–${end})`,
+      count,
+      avgPerDraw: totalDraws > 0 ? Number((count / totalDraws).toFixed(2)) : 0,
+      pct: Number(((count / totalBallEvents) * 100).toFixed(1)),
+    };
+  });
+
+  const colDistribution: GridLineDistribution[] = colCounts.map((count, c) => ({
+    index: c + 1,
+    label: `C${c + 1}`,
+    count,
+    avgPerDraw: totalDraws > 0 ? Number((count / totalDraws).toFixed(2)) : 0,
+    pct: Number(((count / totalBallEvents) * 100).toFixed(1)),
+  }));
+
+  const quadLabels = [
+    { id: 'Q1', label: 'Q1 Sup-Esq' },
+    { id: 'Q2', label: 'Q2 Sup-Dir' },
+    { id: 'Q3', label: 'Q3 Inf-Esq' },
+    { id: 'Q4', label: 'Q4 Inf-Dir' },
+  ];
+  const quadrantDistribution: QuadrantDistribution[] = quadCounts.map((count, idx) => ({
+    id: quadLabels[idx].id,
+    label: quadLabels[idx].label,
+    count,
+    avgPerDraw: totalDraws > 0 ? Number((count / totalDraws).toFixed(2)) : 0,
+    pct: Number(((count / totalBallEvents) * 100).toFixed(1)),
+  }));
+
+  const endingDistribution: EndingDistribution[] = endingCounts.map((count, digit) => ({
+    digit,
+    label: `Final ${digit}`,
+    count,
+    pct: Number(((count / totalBallEvents) * 100).toFixed(1)),
+  }));
+
+  const denomDraws = Math.max(1, totalDraws);
+  const structuralAverages: StructuralAverages = {
+    avgPrimes: totalDraws > 0 ? Number((sumPrimes / denomDraws).toFixed(2)) : 0,
+    avgFrame: totalDraws > 0 ? Number((sumFrame / denomDraws).toFixed(2)) : 0,
+    avgCore: totalDraws > 0 ? Number((sumCore / denomDraws).toFixed(2)) : 0,
+    avgFibonacci: totalDraws > 0 ? Number((sumFibonacci / denomDraws).toFixed(2)) : 0,
+    avgAboveThreshold:
+      totalDraws > 0 ? Number((sumAboveThreshold / denomDraws).toFixed(2)) : 0,
+  };
+
+  const momentumRanking: MomentumMetric[] = numbers
+    .map((m) => ({
+      dezena: m.dezena,
+      recentRatePct: m.recentRatePct,
+      globalRatePct: m.appearanceRatePct,
+      deltaPct: Number((m.recentRatePct - m.appearanceRatePct).toFixed(2)),
+      delay: m.delay,
+      globalFreq: m.globalFreq,
+    }))
+    .sort((a, b) => b.deltaPct - a.deltaPct || a.dezena - b.dezena);
+
   return {
     lottery,
     totalBalls,
@@ -350,6 +556,7 @@ export function calculateHistoricalStats(
     pairMatrix,
     maxPairFreq,
     topPairs,
+    topPartnersByNumber,
     drawBitTriples,
     sumMean: Number(sumMean.toFixed(1)),
     sumStdDev: Number(sumStdDev.toFixed(1)),
@@ -360,6 +567,16 @@ export function calculateHistoricalStats(
     sumMax,
     sumHistogram,
     evenOddDistribution,
+    repeatDistribution,
+    avgRepeatsFromPrev,
+    latestDrawRepeats,
+    currentCycle,
+    rowDistribution,
+    colDistribution,
+    quadrantDistribution,
+    endingDistribution,
+    structuralAverages,
+    momentumRanking,
     drawnCombinations,
     drawnMasks,
     viradaDrawsCount: viradaDraws.length,
@@ -1090,4 +1307,263 @@ export function generateBolao(
     relaxationNotes,
     statsSourceLabel: `${stats.totalDraws} concursos analisados`,
   };
+}
+
+/**
+ * Recalcula métricas individuais e globais de um bolão após edição manual de dezenas,
+ * travamento ou troca de jogos.
+ */
+export function recomputeBolaoMetrics(
+  bolao: GeneratedBolao,
+  stats?: HistoricalStats
+): GeneratedBolao {
+  const lottery: LotteryType = bolao.config.lottery ?? stats?.lottery ?? 'megasena';
+  const spec = getLotterySpec(lottery);
+  const heatmap = new Array<number>(spec.totalBalls).fill(0);
+  let totalCost = 0;
+
+  const updatedGames: GeneratedGame[] = bolao.games.map((g, idx) => {
+    const dezenas = Array.from(new Set(g.dezenas))
+      .filter((n) => n >= 1 && n <= spec.totalBalls)
+      .sort((a, b) => a - b);
+    const m = evaluateGameMetrics(
+      dezenas,
+      spec.gridRows,
+      spec.gridCols,
+      spec.antiSplitThreshold
+    );
+    for (const n of dezenas) {
+      heatmap[n - 1] += 1;
+    }
+    totalCost += getPriceRule(dezenas.length, lottery).price;
+    const affinityScorePct =
+      stats && stats.lottery === lottery
+        ? computeGameAffinityScore(dezenas, stats, bolao.config.viradaMode)
+        : g.affinityScorePct;
+
+    return {
+      ...g,
+      index: idx + 1,
+      dezenas,
+      sum: m.sum,
+      evens: m.evens,
+      odds: m.odds,
+      above31: m.above31,
+      maxRowCount: m.maxRowCount,
+      maxConsecutive: m.maxConsecutive,
+      maxOverlapWithOthers: 0,
+      affinityScorePct,
+    };
+  });
+
+  let maxOverlapAchieved = 0;
+  for (let i = 0; i < updatedGames.length; i++) {
+    for (let j = i + 1; j < updatedGames.length; j++) {
+      const ov = countOverlap(updatedGames[i].dezenas, updatedGames[j].dezenas);
+      if (ov > updatedGames[i].maxOverlapWithOthers) {
+        updatedGames[i].maxOverlapWithOthers = ov;
+      }
+      if (ov > updatedGames[j].maxOverlapWithOthers) {
+        updatedGames[j].maxOverlapWithOthers = ov;
+      }
+      if (ov > maxOverlapAchieved) maxOverlapAchieved = ov;
+    }
+  }
+
+  const coverageCount = heatmap.filter((c) => c > 0).length;
+  const quotasCount = Math.max(1, bolao.quotasCount);
+  const costPerQuota = totalCost / quotasCount;
+
+  return {
+    ...bolao,
+    games: updatedGames,
+    coverageCount,
+    heatmap,
+    totalCost,
+    costPerQuota,
+    maxOverlapAchieved,
+  };
+}
+
+function sampleReplacementGame(
+  bolao: GeneratedBolao,
+  stats: HistoricalStats,
+  otherGames: GeneratedGame[],
+  targetK: number,
+  rng: () => number
+): number[] {
+  const lottery: LotteryType = bolao.config.lottery ?? stats.lottery ?? 'megasena';
+  const spec = getLotterySpec(lottery);
+  const excludedSet = new Set(bolao.config.excludedNumbers ?? []);
+  const fixed = (bolao.config.fixedNumbers ?? []).filter(
+    (n) => n >= 1 && n <= spec.totalBalls && !excludedSet.has(n)
+  );
+  const fixedClamped = fixed.slice(0, targetK);
+  const fixedSet = new Set(fixedClamped);
+  const selectable = Array.from({ length: spec.totalBalls }, (_, i) => i + 1).filter(
+    (n) => !excludedSet.has(n) && !fixedSet.has(n)
+  );
+  const needed = Math.max(0, targetK - fixedClamped.length);
+  const baseWeights = computeWeights(
+    stats,
+    bolao.config.weightMode,
+    bolao.config.viradaMode
+  );
+  const usage = new Array<number>(spec.totalBalls).fill(0);
+  const otherKeys = new Set<string>();
+  for (const og of otherGames) {
+    otherKeys.add(combinationKey(og.dezenas));
+    for (const n of og.dezenas) usage[n - 1] += 1;
+  }
+
+  const filters = bolao.config.filters;
+  const sumBounds = getSumBounds(targetK, stats, lottery);
+  const eoBounds = getEvenOddBounds(targetK, lottery);
+  const rowLimit = getMaxPerRow(targetK, lottery);
+  const minAbove = getMinAbove31(targetK, lottery);
+  const maxConsec = getMaxAllowedConsecutive(targetK, lottery);
+  const baseOverlap = Math.max(
+    getBaseMaxOverlap(targetK, lottery),
+    fixedClamped.length
+  );
+
+  for (let pass = 0; pass < 3; pass++) {
+    const strictFilters = pass === 0;
+    const overlapLimit = pass === 0 ? baseOverlap : pass === 1 ? baseOverlap + 1 : targetK - 1;
+    let best: number[] | null = null;
+    let bestAffinity = -1;
+    const tries = bolao.config.weightMode === 'probabilidade' ? 300 : 120;
+
+    for (let attempt = 0; attempt < tries; attempt++) {
+      const weights = selectable.map(
+        (num) => baseWeights[num - 1] / (1 + 0.65 * usage[num - 1])
+      );
+      const sampled = weightedSampleWithoutReplacement(
+        selectable,
+        weights,
+        needed,
+        rng
+      );
+      const candidate = [...fixedClamped, ...sampled].sort((a, b) => a - b);
+      const key = combinationKey(candidate);
+      if (otherKeys.has(key)) continue;
+
+      const m = evaluateGameMetrics(
+        candidate,
+        spec.gridRows,
+        spec.gridCols,
+        spec.antiSplitThreshold
+      );
+      if (strictFilters) {
+        if (filters.sumRange && (m.sum < sumBounds.min || m.sum > sumBounds.max)) continue;
+        if (
+          filters.evenOddBalance &&
+          (m.evens < eoBounds.minEven || m.evens > eoBounds.maxEven)
+        ) {
+          continue;
+        }
+        if (filters.noThreeConsecutive && m.maxConsecutive > maxConsec) continue;
+        if (filters.maxPerRow && m.maxRowCount > rowLimit) continue;
+        if (filters.antiPrizeSplit && m.above31 < minAbove) continue;
+        if (
+          filters.blockHistorical &&
+          targetK === spec.drawnBalls &&
+          stats.drawnCombinations.has(key)
+        ) {
+          continue;
+        }
+      }
+      if (
+        filters.maxOverlap &&
+        otherGames.some((og) => countOverlap(candidate, og.dezenas) > overlapLimit)
+      ) {
+        continue;
+      }
+
+      const aff = computeGameAffinityScore(candidate, stats, bolao.config.viradaMode);
+      if (aff > bestAffinity) {
+        bestAffinity = aff;
+        best = candidate;
+      }
+      if (bolao.config.weightMode !== 'probabilidade' && best) {
+        return best;
+      }
+    }
+    if (best) return best;
+  }
+
+  // Fallback seguro para sempre retornar uma combinação distinta
+  const sampled = weightedSampleWithoutReplacement(
+    selectable,
+    selectable.map((n) => baseWeights[n - 1]),
+    needed,
+    rng
+  );
+  return [...fixedClamped, ...sampled].sort((a, b) => a - b);
+}
+
+/**
+ * Regera apenas 1 jogo específico de um bolão, mantendo todos os demais intactos.
+ */
+export function regenerateSingleGame(
+  bolao: GeneratedBolao,
+  gameId: string,
+  stats: HistoricalStats,
+  rng: () => number = Math.random
+): GeneratedBolao {
+  const target = bolao.games.find((g) => g.id === gameId);
+  if (!target) return bolao;
+
+  const others = bolao.games.filter((g) => g.id !== gameId);
+  const replacement = sampleReplacementGame(
+    bolao,
+    stats,
+    others,
+    target.dezenas.length,
+    rng
+  );
+
+  const nextGames = bolao.games.map((g) =>
+    g.id === gameId
+      ? {
+          ...g,
+          id: `game-${g.index}-${replacement.join('-')}-${Math.floor(rng() * 1000)}`,
+          dezenas: replacement,
+          locked: false,
+        }
+      : g
+  );
+
+  return recomputeBolaoMetrics({ ...bolao, games: nextGames }, stats);
+}
+
+/**
+ * Regera todos os jogos destravados (`!locked`) de um bolão, preservando os travados.
+ */
+export function regenerateUnlockedGames(
+  bolao: GeneratedBolao,
+  stats: HistoricalStats,
+  rng: () => number = Math.random
+): GeneratedBolao {
+  const lockedGames = bolao.games.filter((g) => g.locked);
+  const accumulator: GeneratedGame[] = [...lockedGames];
+  const nextGames: GeneratedGame[] = bolao.games.map((g) => {
+    if (g.locked) return g;
+    const replacement = sampleReplacementGame(
+      bolao,
+      stats,
+      accumulator,
+      g.dezenas.length,
+      rng
+    );
+    const updated: GeneratedGame = {
+      ...g,
+      id: `game-${g.index}-${replacement.join('-')}-${Math.floor(rng() * 1000)}`,
+      dezenas: replacement,
+    };
+    accumulator.push(updated);
+    return updated;
+  });
+
+  return recomputeBolaoMetrics({ ...bolao, games: nextGames }, stats);
 }

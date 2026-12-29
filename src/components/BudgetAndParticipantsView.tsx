@@ -1,17 +1,23 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   AlertTriangle,
   ArrowRight,
   Calculator,
+  Check,
   CheckCircle2,
   Circle,
+  Copy,
   Info,
+  Layers,
   Plus,
+  QrCode,
   Trash2,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   formatBRL,
@@ -20,8 +26,15 @@ import {
   simulateBudgetStrategies,
   validateCaixaBolao,
 } from '@/lib/bolaoRules';
+import { generatePixPayload } from '@/lib/pix';
 import type { BudgetConfig } from '@/lib/storage';
-import type { GeneratedBolao, LotteryType, Participant } from '@/lib/types';
+import type {
+  BudgetStrategy,
+  GeneratedBolao,
+  LotteryType,
+  Participant,
+  PixConfig,
+} from '@/lib/types';
 
 interface BudgetAndParticipantsViewProps {
   lottery: LotteryType;
@@ -29,8 +42,13 @@ interface BudgetAndParticipantsViewProps {
   onChangeBudgetConfig: (next: BudgetConfig) => void;
   participants: Participant[];
   onChangeParticipants: (next: Participant[]) => void;
+  allBoloes: GeneratedBolao[];
+  participantsByBolao: Record<string, Participant[]>;
+  pixConfig: PixConfig;
+  onChangePixConfig: (next: PixConfig) => void;
   activeBolao: GeneratedBolao | null;
   onApplyStrategyToGenerator: (gamesCount: number, numbersPerGame: number) => void;
+  onGenerateMixedStrategy?: (strategy: BudgetStrategy) => void;
 }
 
 export function BudgetAndParticipantsView({
@@ -39,8 +57,13 @@ export function BudgetAndParticipantsView({
   onChangeBudgetConfig,
   participants,
   onChangeParticipants,
+  allBoloes,
+  participantsByBolao,
+  pixConfig,
+  onChangePixConfig,
   activeBolao,
   onApplyStrategyToGenerator,
+  onGenerateMixedStrategy,
 }: BudgetAndParticipantsViewProps) {
   const spec = getLotterySpec(lottery);
   const isQuina = lottery === 'quina';
@@ -49,6 +72,83 @@ export function BudgetAndParticipantsView({
   const [newName, setNewName] = useState('');
   const [newQuotas, setNewQuotas] = useState(1);
   const [newMethod, setNewMethod] = useState<'pix' | 'dinheiro' | 'outro'>('pix');
+  const [copiedPix, setCopiedPix] = useState<string | null>(null);
+  const [pixModalTarget, setPixModalTarget] = useState<{
+    label: string;
+    amount: number;
+    payload: string;
+  } | null>(null);
+  const [pixQrDataUrl, setPixQrDataUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pixModalTarget) {
+      setPixQrDataUrl(null);
+      return;
+    }
+    let active = true;
+    QRCode.toDataURL(pixModalTarget.payload, {
+      width: 220,
+      margin: 1,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (active) setPixQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setPixQrDataUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pixModalTarget]);
+
+  const otherBoloesWithParticipants = useMemo(
+    () =>
+      allBoloes.filter(
+        (b) => b.id !== activeBolao?.id && (participantsByBolao[b.id]?.length ?? 0) > 0
+      ),
+    [allBoloes, activeBolao?.id, participantsByBolao]
+  );
+
+  const handleCopyParticipantsFrom = (sourceBolaoId: string) => {
+    const sourceList = participantsByBolao[sourceBolaoId] ?? [];
+    if (sourceList.length === 0) return;
+    const cloned: Participant[] = sourceList.map((p, idx) => ({
+      ...p,
+      id: `p-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
+      paid: false,
+      paidAt: undefined,
+    }));
+    onChangeParticipants([...participants, ...cloned]);
+  };
+
+  const handleOpenPixModal = (label: string, amount: number) => {
+    if (!pixConfig.key.trim()) return;
+    const payload = generatePixPayload({
+      key: pixConfig.key,
+      merchantName: pixConfig.beneficiary || 'ORGANIZADOR BOLAO',
+      merchantCity: pixConfig.city || 'SAO PAULO',
+      amount,
+      txid: (activeBolao?.id ?? 'MEGABOLAO').replace(/[^a-zA-Z0-9]/g, '').slice(-15),
+    });
+    if (!payload) return;
+    setPixModalTarget({ label, amount, payload });
+  };
+
+  const copyPixCode = async (payload: string, id: string) => {
+    try {
+      await navigator.clipboard.writeText(payload);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = payload;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    setCopiedPix(id);
+    setTimeout(() => setCopiedPix(null), 2200);
+  };
 
   const effectiveTotalBudget =
     budgetConfig.mode === 'per-person'
@@ -347,26 +447,39 @@ export function BudgetAndParticipantsView({
                 </ul>
               </div>
 
-              <button
-                type="button"
-                disabled={strat.totalGames === 0}
-                onClick={() =>
-                  onApplyStrategyToGenerator(
-                    strat.primaryGamesCount,
-                    strat.primaryNumbersPerGame
-                  )
-                }
-                className={`mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-bold transition disabled:opacity-40 ${
-                  isLotofacil
-                    ? 'border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 dark:border-purple-500/40 dark:bg-purple-500/15 dark:text-purple-200'
-                    : isQuina
-                    ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200'
-                    : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200'
-                }`}
-              >
-                Carregar no Gerador
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+              <div className="mt-4 flex flex-col gap-2">
+                {strat.items.length > 1 && onGenerateMixedStrategy && (
+                  <button
+                    type="button"
+                    disabled={strat.totalGames === 0}
+                    onClick={() => onGenerateMixedStrategy(strat)}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-amber-600 disabled:opacity-40"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    Gerar os {strat.items.length} Recibos Automaticamente
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={strat.totalGames === 0}
+                  onClick={() =>
+                    onApplyStrategyToGenerator(
+                      strat.primaryGamesCount,
+                      strat.primaryNumbersPerGame
+                    )
+                  }
+                  className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-bold transition disabled:opacity-40 ${
+                    isLotofacil
+                      ? 'border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 dark:border-purple-500/40 dark:bg-purple-500/15 dark:text-purple-200'
+                      : isQuina
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200'
+                      : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200'
+                  }`}
+                >
+                  Carregar no Gerador
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -402,30 +515,119 @@ export function BudgetAndParticipantsView({
         </div>
       )}
 
-      {/* Participantes */}
+      {/* Cobrança Pix do Organizador */}
+      <div className={cardClass}>
+        <div className="mb-3 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+              <QrCode className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              Cobrança Pix do Organizador
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Preencha sua chave Pix para gerar <strong>Pix Copia e Cola</strong> + QR Code no
+              valor exato da cota (e incluir automaticamente no texto do WhatsApp).
+            </p>
+          </div>
+          {pixConfig.key.trim() && costPerQuota > 0 && (
+            <button
+              type="button"
+              onClick={() => handleOpenPixModal('1 Cota do Bolão', costPerQuota)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-500"
+            >
+              <QrCode className="h-4 w-4" />
+              Gerar QR de 1 Cota ({formatBRL(costPerQuota)})
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Chave Pix (CPF, e-mail, celular ou aleatória)
+            </label>
+            <input
+              type="text"
+              value={pixConfig.key}
+              onChange={(e) => onChangePixConfig({ ...pixConfig, key: e.target.value })}
+              placeholder="Ex.: voce@email.com ou +5511999999999"
+              className={`${inputClass} w-full`}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Nome do Recebedor
+            </label>
+            <input
+              type="text"
+              value={pixConfig.beneficiary}
+              onChange={(e) =>
+                onChangePixConfig({ ...pixConfig, beneficiary: e.target.value })
+              }
+              placeholder="Ex.: Maria Silva"
+              className={`${inputClass} w-full`}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Cidade
+            </label>
+            <input
+              type="text"
+              value={pixConfig.city}
+              onChange={(e) => onChangePixConfig({ ...pixConfig, city: e.target.value })}
+              placeholder="Ex.: Sao Paulo"
+              className={`${inputClass} w-full`}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Participantes por bolão */}
       <div className={cardClass}>
         <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">
               <Users className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-              Controle de Participantes &amp; Pagamentos
+              Participantes deste Bolão
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {activeBolao
-                ? `Referência: ${activeBolao.name} — Cota de ${formatBRL(costPerQuota)}`
-                : `Referência do simulador — Cota de ${formatBRL(costPerQuota)}`}
+                ? `Lista exclusiva de "${activeBolao.name}" — Cota de ${formatBRL(costPerQuota)}`
+                : `Lista padrão (sem bolão ativo) — Cota de ${formatBRL(costPerQuota)}`}
             </p>
           </div>
 
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900">
-            <Wallet className="h-4 w-4 text-amber-500" />
-            <div>
-              <div className="font-mono font-extrabold text-slate-900 dark:text-amber-300">
-                {formatBRL(totalCollected)} / {formatBRL(targetMeta)}
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                {participants.filter((p) => p.paid).length}/{participants.length} pagos •{' '}
-                {totalQuotasAssigned} cotas
+          <div className="flex flex-wrap items-center gap-2">
+            {otherBoloesWithParticipants.length > 0 && (
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  if (e.target.value) {
+                    handleCopyParticipantsFrom(e.target.value);
+                    e.target.value = '';
+                  }
+                }}
+                className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-700 outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="">Copiar lista de outro bolão...</option>
+                {otherBoloesWithParticipants.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({participantsByBolao[b.id]?.length ?? 0} pessoas)
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900">
+              <Wallet className="h-4 w-4 text-amber-500" />
+              <div>
+                <div className="font-mono font-extrabold text-slate-900 dark:text-amber-300">
+                  {formatBRL(totalCollected)} / {formatBRL(targetMeta)}
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  {participants.filter((p) => p.paid).length}/{participants.length} pagos •{' '}
+                  {totalQuotasAssigned} cotas
+                </div>
               </div>
             </div>
           </div>
@@ -565,14 +767,32 @@ export function BudgetAndParticipantsView({
                       </select>
                     </td>
                     <td className="px-3.5 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveParticipant(p.id)}
-                        className="rounded-lg p-1 text-slate-400 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-500/20 dark:hover:text-red-300"
-                        title="Remover participante"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <div className="inline-flex items-center gap-1">
+                        {!p.paid && pixConfig.key.trim() && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenPixModal(
+                                `${p.name} (${p.quotas} ${p.quotas === 1 ? 'cota' : 'cotas'})`,
+                                p.quotas * costPerQuota
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+                            title="Gerar QR Code Pix para este participante"
+                          >
+                            <QrCode className="h-3 w-3" />
+                            Pix
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveParticipant(p.id)}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-500/20 dark:hover:text-red-300"
+                          title="Remover participante"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -633,6 +853,67 @@ export function BudgetAndParticipantsView({
           * Bolões organizados por casas lotéricas podem cobrar tarifa adicional de serviço de até 35% sobre o valor da cota.
         </p>
       </div>
+
+      {/* Modal QR Code Pix */}
+      {pixModalTarget && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+          onClick={() => setPixModalTarget(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-2xl dark:border-slate-700 dark:bg-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
+                <QrCode className="h-5 w-5 text-emerald-600" />
+                Cobrança Pix
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPixModalTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {pixModalTarget.label}
+            </p>
+            <div className="my-1 font-mono text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+              {formatBRL(pixModalTarget.amount)}
+            </div>
+            {pixQrDataUrl && (
+              <div className="mx-auto my-3 inline-flex rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={pixQrDataUrl} alt="QR Code Pix" className="h-44 w-44" />
+              </div>
+            )}
+            <textarea
+              readOnly
+              rows={3}
+              value={pixModalTarget.payload}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2 font-mono text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+            />
+            <button
+              type="button"
+              onClick={() => copyPixCode(pixModalTarget.payload, 'modal')}
+              className={`mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold text-white transition ${
+                copiedPix === 'modal'
+                  ? 'bg-emerald-600'
+                  : 'bg-emerald-600 hover:bg-emerald-500'
+              }`}
+            >
+              {copiedPix === 'modal' ? (
+                <Check className="h-4 w-4" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
+              {copiedPix === 'modal' ? 'Pix Copia e Cola copiado!' : 'Copiar Pix Copia e Cola'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

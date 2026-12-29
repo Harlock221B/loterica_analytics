@@ -21,12 +21,17 @@ import { ShareAndPrintBar } from '@/components/ShareAndPrintBar';
 import { StatsDashboard } from '@/components/StatsDashboard';
 import { VolanteMirrorView } from '@/components/VolanteMirrorView';
 import { getLotterySpec } from '@/lib/bolaoRules';
-import { calculateHistoricalStats } from '@/lib/generator';
+import { calculateHistoricalStats, generateBolao } from '@/lib/generator';
 import {
   SEED_LOTOFACIL_DRAWS,
   SEED_MEGA_DA_VIRADA_DRAWS,
   SEED_QUINA_DRAWS,
 } from '@/lib/seedHistory';
+import {
+  decodeBolaoFromHash,
+  exportBackupJson,
+  parseBackupJson,
+} from '@/lib/shareCodec';
 import {
   type BudgetConfig,
   DEFAULT_BUDGET_CONFIG,
@@ -35,10 +40,12 @@ import {
   STORAGE_KEYS,
 } from '@/lib/storage';
 import type {
+  BudgetStrategy,
   GeneratedBolao,
   HistoricalApiResponse,
   LotteryType,
   Participant,
+  PixConfig,
   WeightMode,
 } from '@/lib/types';
 
@@ -62,7 +69,15 @@ export default function HomePage() {
   const [savedBoloes, setSavedBoloes] = useState<GeneratedBolao[]>([]);
   const [activeBolaoId, setActiveBolaoId] = useState<string | null>(null);
   const [checkedMap, setCheckedMap] = useState<Record<string, string[]>>({});
-  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [participantsByBolao, setParticipantsByBolao] = useState<
+    Record<string, Participant[]>
+  >({});
+  const [pixConfig, setPixConfig] = useState<PixConfig>({
+    key: '',
+    beneficiary: '',
+    city: 'Sao Paulo',
+  });
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [budgetConfig, setBudgetConfig] = useState<BudgetConfig>(DEFAULT_BUDGET_CONFIG);
   const [presetRequest, setPresetRequest] = useState<{
     gamesCount: number;
@@ -76,40 +91,44 @@ export default function HomePage() {
   const isQuina = selectedLottery === 'quina';
   const isLotofacil = selectedLottery === 'lotofacil';
 
-  const fetchHistory = useCallback(async (lottery: LotteryType, force = false) => {
-    if (force) setRefreshing(true);
-    else setLoading(true);
-    setFetchError(null);
+  const fetchHistory = useCallback(
+    async (lottery: LotteryType, force = false): Promise<HistoricalApiResponse | null> => {
+      if (force) setRefreshing(true);
+      else setLoading(true);
+      setFetchError(null);
 
-    const url = `/api/loteria/historico?loteria=${lottery}${force ? '&force=true' : ''}`;
-    try {
-      let lastError: Error | null = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const res = await fetch(url, { cache: 'no-store' });
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status} ao carregar histórico.`);
-          }
-          const data = (await res.json()) as HistoricalApiResponse;
-          setApiCache((prev) => ({ ...prev, [lottery]: data }));
-          lastError = null;
-          break;
-        } catch (err) {
-          lastError =
-            err instanceof Error ? err : new Error('Falha ao consultar API local.');
-          if (attempt === 0) {
-            await new Promise((resolve) => setTimeout(resolve, 700));
+      const url = `/api/loteria/historico?loteria=${lottery}${force ? '&force=true' : ''}`;
+      try {
+        let lastError: Error | null = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await fetch(url, { cache: 'no-store' });
+            if (!res.ok) {
+              throw new Error(`HTTP ${res.status} ao carregar histórico.`);
+            }
+            const data = (await res.json()) as HistoricalApiResponse;
+            setApiCache((prev) => ({ ...prev, [lottery]: data }));
+            lastError = null;
+            return data;
+          } catch (err) {
+            lastError =
+              err instanceof Error ? err : new Error('Falha ao consultar API local.');
+            if (attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 700));
+            }
           }
         }
+        if (lastError) {
+          setFetchError(lastError.message);
+        }
+        return null;
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-      if (lastError) {
-        setFetchError(lastError.message);
-      }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     const storedTheme = loadFromStorage<ThemeMode>(STORAGE_KEYS.theme, 'light');
@@ -138,25 +157,68 @@ export default function HomePage() {
       STORAGE_KEYS.checkedGames,
       {}
     );
-    const storedParticipants = loadFromStorage<Participant[]>(
+    const storedParticipantsByBolao = loadFromStorage<Record<string, Participant[]>>(
+      STORAGE_KEYS.participantsByBolao,
+      {}
+    );
+    const legacyParticipants = loadFromStorage<Participant[]>(
       STORAGE_KEYS.participants,
       []
     );
+    const initialParticipantsByBolao =
+      Object.keys(storedParticipantsByBolao).length > 0
+        ? storedParticipantsByBolao
+        : legacyParticipants.length > 0
+        ? { [storedActiveId ?? storedBoloes[0]?.id ?? '__default__']: legacyParticipants }
+        : {};
+    const storedPix = loadFromStorage<PixConfig>(STORAGE_KEYS.pixConfig, {
+      key: '',
+      beneficiary: '',
+      city: 'Sao Paulo',
+    });
     const storedBudget = loadFromStorage<BudgetConfig>(
       STORAGE_KEYS.budgetConfig,
       DEFAULT_BUDGET_CONFIG
     );
 
-    setSelectedLottery(initialLottery);
-    setSpecialMode(Boolean(storedSpecialMode));
-    setSavedBoloes(storedBoloes);
-    setActiveBolaoId(storedActiveId ?? storedBoloes[0]?.id ?? null);
+    let nextLottery = initialLottery;
+    let nextSpecial = Boolean(storedSpecialMode);
+    let nextBoloes = storedBoloes;
+    let nextActiveId = storedActiveId ?? storedBoloes[0]?.id ?? null;
+    let nextPix = storedPix;
+
+    // Importa automaticamente se a URL contiver #bolao=...
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#bolao=')) {
+      const decoded = decodeBolaoFromHash(window.location.hash);
+      if (decoded) {
+        nextBoloes = [decoded.bolao, ...storedBoloes].slice(0, 30);
+        nextActiveId = decoded.bolao.id;
+        nextLottery = decoded.bolao.config.lottery ?? 'megasena';
+        nextSpecial = Boolean(decoded.bolao.config.viradaMode);
+        if (decoded.pixKey && !storedPix.key) {
+          nextPix = { ...storedPix, key: decoded.pixKey };
+        }
+        setToastMessage(`Bolão "${decoded.bolao.name}" importado via Link / QR Code!`);
+        setActiveTab('volante');
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}`
+        );
+      }
+    }
+
+    setSelectedLottery(nextLottery);
+    setSpecialMode(nextSpecial);
+    setSavedBoloes(nextBoloes);
+    setActiveBolaoId(nextActiveId);
     setCheckedMap(storedChecked);
-    setParticipants(storedParticipants);
+    setParticipantsByBolao(initialParticipantsByBolao);
+    setPixConfig(nextPix);
     setBudgetConfig(storedBudget);
     setHydrated(true);
 
-    void fetchHistory(initialLottery, false);
+    void fetchHistory(nextLottery, false);
   }, [fetchHistory]);
 
   useEffect(() => {
@@ -192,8 +254,19 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!hydrated) return;
-    saveToStorage(STORAGE_KEYS.participants, participants);
-  }, [participants, hydrated]);
+    saveToStorage(STORAGE_KEYS.participantsByBolao, participantsByBolao);
+  }, [participantsByBolao, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.pixConfig, pixConfig);
+  }, [pixConfig, hydrated]);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = setTimeout(() => setToastMessage(null), 5000);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -253,9 +326,26 @@ export default function HomePage() {
     [activeBolao, checkedMap]
   );
 
+  const activeParticipantsKey = activeBolao?.id ?? '__default__';
+  const activeParticipants = useMemo(
+    () => participantsByBolao[activeParticipantsKey] ?? [],
+    [participantsByBolao, activeParticipantsKey]
+  );
+
+  const handleChangeParticipants = (nextList: Participant[]) => {
+    setParticipantsByBolao((prev) => ({
+      ...prev,
+      [activeParticipantsKey]: nextList,
+    }));
+  };
+
   const handleBolaoGenerated = (bolao: GeneratedBolao) => {
     setSavedBoloes((prev) => [bolao, ...prev].slice(0, 30));
     setActiveBolaoId(bolao.id);
+  };
+
+  const handleUpdateBolao = (updated: GeneratedBolao) => {
+    setSavedBoloes((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
   };
 
   const handleDeleteBolao = (id: string) => {
@@ -269,6 +359,86 @@ export default function HomePage() {
       }
       return next;
     });
+    setCheckedMap((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    setParticipantsByBolao((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+  };
+
+  const handleGenerateMixedStrategy = (strategy: BudgetStrategy) => {
+    const created: GeneratedBolao[] = [];
+    strategy.items.forEach((item, idx) => {
+      if (item.gamesCount <= 0) return;
+      try {
+        const bolao = generateBolao(
+          {
+            lottery: selectedLottery,
+            name: `${strategy.title} — Recibo ${idx + 1} (${item.gamesCount}x ${item.dezenas} dez.)`,
+            gamesCount: item.gamesCount,
+            numbersPerGame: item.dezenas,
+            weightMode: 'probabilidade',
+            viradaMode: specialMode,
+            fixedNumbers: [],
+            excludedNumbers: [],
+            filters: {
+              blockHistorical: true,
+              sumRange: true,
+              evenOddBalance: true,
+              noThreeConsecutive: true,
+              maxPerRow: true,
+              antiPrizeSplit: true,
+              maxOverlap: true,
+            },
+            quotasCount: Math.max(1, budgetConfig.participantsCount),
+          },
+          allStats
+        );
+        created.push(bolao);
+      } catch {
+        // Ignora caso algum sub-recibo exceda limites
+      }
+    });
+    if (created.length > 0) {
+      setSavedBoloes((prev) => [...created, ...prev].slice(0, 30));
+      setActiveBolaoId(created[0].id);
+      setToastMessage(
+        `${created.length} recibos gerados automaticamente para "${strategy.title}"!`
+      );
+      setActiveTab('generator');
+    }
+  };
+
+  const handleExportBackup = () =>
+    exportBackupJson({
+      savedBoloes,
+      participantsByBolao,
+      checkedMap,
+      pixConfig,
+    });
+
+  const handleImportBackup = (rawJson: string): { ok: boolean; message: string } => {
+    const parsed = parseBackupJson(rawJson);
+    if (!parsed) {
+      return { ok: false, message: 'Arquivo JSON inválido ou incompatível.' };
+    }
+    setSavedBoloes(parsed.savedBoloes.slice(0, 30));
+    setParticipantsByBolao(parsed.participantsByBolao);
+    setCheckedMap(parsed.checkedMap);
+    if (parsed.pixConfig) setPixConfig(parsed.pixConfig);
+    if (parsed.savedBoloes.length > 0) {
+      setActiveBolaoId(parsed.savedBoloes[0].id);
+    }
+    setToastMessage(`Backup restaurado (${parsed.savedBoloes.length} bolões)!`);
+    return {
+      ok: true,
+      message: `${parsed.savedBoloes.length} bolões restaurados com sucesso!`,
+    };
   };
 
   const handleToggleGameChecked = (gameId: string) => {
@@ -481,8 +651,11 @@ export default function HomePage() {
             <div className="flex flex-wrap items-center gap-2">
               <ShareAndPrintBar
                 activeBolao={activeBolao}
-                participants={participants}
+                participants={activeParticipants}
+                pixConfig={pixConfig}
                 compact
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
               />
               <button
                 type="button"
@@ -556,6 +729,19 @@ export default function HomePage() {
 
         {/* Conteúdo Principal */}
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+          {toastMessage && (
+            <div className="mb-5 flex items-center justify-between gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-bold text-emerald-900 shadow-sm dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200">
+              <span>✓ {toastMessage}</span>
+              <button
+                type="button"
+                onClick={() => setToastMessage(null)}
+                className="text-emerald-700 hover:underline dark:text-emerald-300"
+              >
+                Fechar
+              </button>
+            </div>
+          )}
+
           {(apiData?.staleWarning || fetchError) && (
             <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -578,6 +764,7 @@ export default function HomePage() {
               {activeTab === 'dashboard' && (
                 <StatsDashboard
                   lottery={selectedLottery}
+                  allDraws={draws}
                   allStats={allStats}
                   specialStats={specialStats}
                   specialMode={specialMode}
@@ -603,6 +790,7 @@ export default function HomePage() {
                   activeBolao={activeBolao}
                   onSelectBolao={setActiveBolaoId}
                   onDeleteBolao={handleDeleteBolao}
+                  onUpdateBolao={handleUpdateBolao}
                   onBolaoGenerated={handleBolaoGenerated}
                   onOpenVolante={() => setActiveTab('volante')}
                   presetRequest={presetRequest}
@@ -614,10 +802,15 @@ export default function HomePage() {
                   lottery={selectedLottery}
                   budgetConfig={budgetConfig}
                   onChangeBudgetConfig={setBudgetConfig}
-                  participants={participants}
-                  onChangeParticipants={setParticipants}
+                  participants={activeParticipants}
+                  onChangeParticipants={handleChangeParticipants}
+                  allBoloes={savedBoloes}
+                  participantsByBolao={participantsByBolao}
+                  pixConfig={pixConfig}
+                  onChangePixConfig={setPixConfig}
                   activeBolao={activeBolao}
                   onApplyStrategyToGenerator={handleApplyStrategyToGenerator}
+                  onGenerateMixedStrategy={handleGenerateMixedStrategy}
                 />
               )}
 
@@ -635,8 +828,10 @@ export default function HomePage() {
                 <ResultCheckerView
                   lottery={selectedLottery}
                   activeBolao={activeBolao}
+                  allDraws={draws}
                   latestDraw={allStats.latestDraw}
                   specialDraws={allStats.viradaDraws}
+                  participants={activeParticipants}
                   onRefreshApi={() => fetchHistory(selectedLottery, true)}
                   refreshing={refreshing}
                 />
@@ -653,7 +848,7 @@ export default function HomePage() {
 
       <PrintMirrorSheet
         bolao={activeBolao}
-        participants={participants}
+        participants={activeParticipants}
         checkedGameIds={activeCheckedIds}
       />
     </>

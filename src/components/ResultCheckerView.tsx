@@ -1,25 +1,52 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Download, RotateCcw, SearchCheck, Sparkles, Trophy } from 'lucide-react';
-import { checkBolaoResults, getLotterySpec } from '@/lib/bolaoRules';
+import {
+  Award,
+  Check,
+  Copy,
+  DollarSign,
+  Download,
+  RotateCcw,
+  Search,
+  SearchCheck,
+  Sparkles,
+  Trophy,
+} from 'lucide-react';
+import { checkBolaoResults, formatBRL, getLotterySpec } from '@/lib/bolaoRules';
 import { formatPad2 } from '@/lib/storage';
-import type { GeneratedBolao, LotteryType, MegaSenaDraw } from '@/lib/types';
+import type {
+  GeneratedBolao,
+  HistoricalApiResponse,
+  LotteryType,
+  MegaSenaDraw,
+  Participant,
+} from '@/lib/types';
 
 interface ResultCheckerViewProps {
   lottery: LotteryType;
   activeBolao: GeneratedBolao | null;
+  allDraws: MegaSenaDraw[];
   latestDraw: MegaSenaDraw | null;
   specialDraws: MegaSenaDraw[];
-  onRefreshApi: () => Promise<void>;
+  participants: Participant[];
+  onRefreshApi: () => Promise<HistoricalApiResponse | null>;
   refreshing: boolean;
 }
+
+const DEFAULT_PRIZE_VALUES: Record<LotteryType, Record<string, number>> = {
+  megasena: { sena: 0, quina: 0, quadra: 0 },
+  quina: { quina: 0, quadra: 0, terno: 0, duque: 0 },
+  lotofacil: { loto15: 0, loto14: 0, loto13: 30, loto12: 12, loto11: 6 },
+};
 
 export function ResultCheckerView({
   lottery,
   activeBolao,
+  allDraws,
   latestDraw,
   specialDraws,
+  participants,
   onRefreshApi,
   refreshing,
 }: ResultCheckerViewProps) {
@@ -30,15 +57,24 @@ export function ResultCheckerView({
     latestDraw?.dezenas ?? []
   );
   const [manualInput, setManualInput] = useState('');
+  const [concursoSearch, setConcursoSearch] = useState('');
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [sourceLabel, setSourceLabel] = useState<string>(
     latestDraw
       ? `Último concurso carregado (#${latestDraw.concurso})`
       : `Selecione ${spec.drawnBalls} dezenas`
   );
+  const [prizeValues, setPrizeValues] = useState<Record<string, number>>(
+    DEFAULT_PRIZE_VALUES[lottery]
+  );
+  const [copiedRateio, setCopiedRateio] = useState(false);
 
   useEffect(() => {
     setSelectedNumbers(latestDraw?.dezenas ?? []);
     setManualInput('');
+    setConcursoSearch('');
+    setSearchError(null);
+    setPrizeValues(DEFAULT_PRIZE_VALUES[lottery]);
     setSourceLabel(
       latestDraw
         ? `Último concurso ${spec.name} (#${latestDraw.concurso})`
@@ -67,13 +103,37 @@ export function ResultCheckerView({
     setSourceLabel('Digitado manualmente');
   };
 
+  const handleSearchConcurso = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSearchError(null);
+    const num = Number.parseInt(concursoSearch.trim(), 10);
+    if (!Number.isInteger(num) || num <= 0) {
+      setSearchError('Digite um número de concurso válido.');
+      return;
+    }
+    const found = allDraws.find((d) => d.concurso === num);
+    if (!found) {
+      setSearchError(`Concurso #${num} não encontrado no histórico carregado da ${spec.name}.`);
+      return;
+    }
+    setSelectedNumbers([...found.dezenas].sort((a, b) => a - b));
+    setSourceLabel(
+      `Concurso #${found.concurso}${found.data ? ` (${found.data.split('-').reverse().join('/')})` : ''}`
+    );
+  };
+
   const handleLoadLatest = async () => {
-    await onRefreshApi();
-    if (latestDraw) {
-      setSelectedNumbers([...latestDraw.dezenas].sort((a, b) => a - b));
+    const fresh = await onRefreshApi();
+    const targetDraw =
+      fresh && fresh.draws.length > 0
+        ? fresh.draws[fresh.draws.length - 1]
+        : latestDraw;
+    if (targetDraw) {
+      setSelectedNumbers([...targetDraw.dezenas].sort((a, b) => a - b));
       setSourceLabel(
-        `Concurso #${latestDraw.concurso}${latestDraw.data ? ` (${latestDraw.data.split('-').reverse().join('/')})` : ''}`
+        `Concurso #${targetDraw.concurso}${targetDraw.data ? ` (${targetDraw.data.split('-').reverse().join('/')})` : ''}`
       );
+      setSearchError(null);
     }
   };
 
@@ -82,7 +142,74 @@ export function ResultCheckerView({
     return checkBolaoResults(activeBolao.games, selectedNumbers, lottery);
   }, [activeBolao, selectedNumbers, lottery]);
 
+  const recentDraws = useMemo(() => [...allDraws].slice(-20).reverse(), [allDraws]);
   const drawnSet = useMemo(() => new Set(selectedNumbers), [selectedNumbers]);
+
+  // Cálculo do Rateio de Prêmios
+  const totalPrizeGross = useMemo(() => {
+    if (!summary) return 0;
+    if (isLotofacil) {
+      return (
+        (summary.totalLoto15 ?? 0) * (prizeValues.loto15 ?? 0) +
+        (summary.totalLoto14 ?? 0) * (prizeValues.loto14 ?? 0) +
+        (summary.totalLoto13 ?? 0) * (prizeValues.loto13 ?? 0) +
+        (summary.totalLoto12 ?? 0) * (prizeValues.loto12 ?? 0) +
+        (summary.totalLoto11 ?? 0) * (prizeValues.loto11 ?? 0)
+      );
+    }
+    if (isQuina) {
+      return (
+        summary.totalQuinas * (prizeValues.quina ?? 0) +
+        summary.totalQuadras * (prizeValues.quadra ?? 0) +
+        summary.totalTernos * (prizeValues.terno ?? 0) +
+        summary.totalDuques * (prizeValues.duque ?? 0)
+      );
+    }
+    return (
+      summary.totalSenas * (prizeValues.sena ?? 0) +
+      summary.totalQuinas * (prizeValues.quina ?? 0) +
+      summary.totalQuadras * (prizeValues.quadra ?? 0)
+    );
+  }, [summary, isLotofacil, isQuina, prizeValues]);
+
+  const netProfit = activeBolao ? totalPrizeGross - activeBolao.totalCost : 0;
+  const prizePerQuota =
+    activeBolao && activeBolao.quotasCount > 0
+      ? totalPrizeGross / activeBolao.quotasCount
+      : 0;
+
+  const handleCopyRateio = async () => {
+    if (!activeBolao || !summary) return;
+    const lines = [
+      `🎉 *RESULTADO DO BOLÃO: ${activeBolao.name}*`,
+      `📋 ${sourceLabel}`,
+      `🎱 Dezenas: ${selectedNumbers.map(formatPad2).join(' - ')}`,
+      `🏆 Jogos premiados: ${summary.winningGamesCount}/${activeBolao.games.length}`,
+      `💰 Prêmio total: *${formatBRL(totalPrizeGross)}*`,
+      `📊 Saldo líquido: ${netProfit >= 0 ? '+' : ''}${formatBRL(netProfit)}`,
+      `🎟️ Valor por cota (${activeBolao.quotasCount} cotas): *${formatBRL(prizePerQuota)}*`,
+    ];
+    if (participants.length > 0 && totalPrizeGross > 0) {
+      lines.push('');
+      lines.push('👨‍👩‍👧‍👦 *RATEIO POR PARTICIPANTE*');
+      participants.forEach((p) => {
+        lines.push(`• ${p.name} (${p.quotas}x): *${formatBRL(p.quotas * prizePerQuota)}*`);
+      });
+    }
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    setCopiedRateio(true);
+    setTimeout(() => setCopiedRateio(false), 2400);
+  };
 
   const ballSelectedClass = isLotofacil
     ? 'bg-gradient-to-b from-purple-500 to-purple-700 text-white'
@@ -105,11 +232,11 @@ export function ResultCheckerView({
                     : 'text-emerald-600 dark:text-emerald-400'
                 }`}
               />
-              Conferidor de Resultado — {spec.name}
+              Conferidor de Resultado &amp; Rateio — {spec.name}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Digite as {spec.drawnBalls} dezenas sorteadas (01 a {spec.totalBalls}), clique no
-              mini-volante ou puxe o último concurso da API.
+              Busque qualquer concurso histórico, digite as {spec.drawnBalls} dezenas ou
+              puxe o último resultado oficial da API.
             </p>
           </div>
 
@@ -126,6 +253,31 @@ export function ResultCheckerView({
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-5">
+            {/* Busca por número do concurso */}
+            <form onSubmit={handleSearchConcurso} className="flex gap-2">
+              <input
+                type="number"
+                min={1}
+                value={concursoSearch}
+                onChange={(e) => setConcursoSearch(e.target.value)}
+                placeholder="Buscar concurso por nº (ex.: 2950)"
+                className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:bg-white dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700 dark:bg-white dark:text-slate-900"
+              >
+                <Search className="h-3.5 w-3.5" />
+                Buscar
+              </button>
+            </form>
+            {searchError && (
+              <p className="text-[11px] font-medium text-red-600 dark:text-red-400">
+                {searchError}
+              </p>
+            )}
+
+            {/* Entrada manual de dezenas */}
             <div className="flex gap-2">
               <input
                 type="text"
@@ -138,7 +290,7 @@ export function ResultCheckerView({
                     ? 'Ex.: 11 27 42 51 68'
                     : 'Ex.: 09 13 21 32 33 59'
                 }
-                className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 font-mono text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:bg-white dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 font-mono text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:bg-white dark:border-slate-600 dark:bg-slate-900 dark:text-white"
               />
               <button
                 type="button"
@@ -176,7 +328,7 @@ export function ResultCheckerView({
                   selectedNumbers.map((n) => (
                     <span
                       key={n}
-                      className={`inline-flex h-10 w-10 items-center justify-center rounded-full font-mono text-sm font-black shadow ${ballSelectedClass}`}
+                      className={`inline-flex h-9 w-9 items-center justify-center rounded-full font-mono text-xs font-black shadow ${ballSelectedClass}`}
                     >
                       {formatPad2(n)}
                     </span>
@@ -185,36 +337,65 @@ export function ResultCheckerView({
               </div>
             </div>
 
-            {specialDraws.length > 0 && (
-              <div>
-                <label className="mb-1 flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
-                  <Sparkles className="h-3 w-3" /> Simular com {spec.specialName} anterior:
-                </label>
-                <select
-                  defaultValue=""
-                  onChange={(e) => {
-                    const conc = Number(e.target.value);
-                    const found = specialDraws.find((d) => d.concurso === conc);
-                    if (found) {
-                      setSelectedNumbers([...found.dezenas].sort((a, b) => a - b));
-                      setSourceLabel(
-                        `Simulação ${spec.specialName} #${found.concurso}${found.data ? ` (${found.data.slice(0, 4)})` : ''}`
-                      );
-                    }
-                  }}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
-                >
-                  <option value="">Escolher edição para testar seus jogos...</option>
-                  {[...specialDraws].reverse().map((d) => (
-                    <option key={d.concurso} value={d.concurso}>
-                      #{d.concurso}
-                      {d.data ? ` (${d.data.split('-').reverse().join('/')})` : ''} —{' '}
-                      {d.dezenas.map(formatPad2).join(' ')}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {recentDraws.length > 0 && (
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Últimos 20 concursos:
+                  </label>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const conc = Number(e.target.value);
+                      const found = recentDraws.find((d) => d.concurso === conc);
+                      if (found) {
+                        setSelectedNumbers([...found.dezenas].sort((a, b) => a - b));
+                        setSourceLabel(
+                          `Concurso #${found.concurso}${found.data ? ` (${found.data.split('-').reverse().join('/')})` : ''}`
+                        );
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    <option value="">Escolher recente...</option>
+                    {recentDraws.map((d) => (
+                      <option key={d.concurso} value={d.concurso}>
+                        #{d.concurso} ({d.data ? d.data.split('-').reverse().join('/') : '—'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {specialDraws.length > 0 && (
+                <div>
+                  <label className="mb-1 flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                    <Sparkles className="h-3 w-3" /> {spec.specialShortName}:
+                  </label>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const conc = Number(e.target.value);
+                      const found = specialDraws.find((d) => d.concurso === conc);
+                      if (found) {
+                        setSelectedNumbers([...found.dezenas].sort((a, b) => a - b));
+                        setSourceLabel(
+                          `Simulação ${spec.specialName} #${found.concurso}${found.data ? ` (${found.data.slice(0, 4)})` : ''}`
+                        );
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    <option value="">Escolher especial...</option>
+                    {[...specialDraws].reverse().map((d) => (
+                      <option key={d.concurso} value={d.concurso}>
+                        #{d.concurso} ({d.data ? d.data.slice(0, 4) : '—'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="lg:col-span-7">
@@ -379,6 +560,147 @@ export function ResultCheckerView({
             </div>
           )}
 
+          {/* Calculadora de Rateio de Prêmios por Cota */}
+          {summary.winningGamesCount > 0 && (
+            <div className="rounded-2xl border border-emerald-300 bg-gradient-to-br from-emerald-50 via-white to-amber-50 p-5 shadow-sm dark:border-emerald-500/40 dark:from-emerald-950/30 dark:via-slate-800 dark:to-amber-950/20">
+              <div className="mb-4 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                <div>
+                  <h3 className="flex items-center gap-2 text-base font-extrabold text-emerald-900 dark:text-emerald-300">
+                    <DollarSign className="h-5 w-5" />
+                    Calculadora de Rateio por Cota
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Informe o valor pago por faixa (prêmios em cascata de apostas múltiplas já
+                    multiplicados automaticamente).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyRateio}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-500"
+                >
+                  {copiedRateio ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedRateio ? 'Copiado!' : 'Copiar Resultado + Rateio'}
+                </button>
+              </div>
+
+              <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+                {(isLotofacil
+                  ? [
+                      { key: 'loto15', label: '15 acertos', count: summary.totalLoto15 ?? 0 },
+                      { key: 'loto14', label: '14 acertos', count: summary.totalLoto14 ?? 0 },
+                      { key: 'loto13', label: '13 acertos', count: summary.totalLoto13 ?? 0 },
+                      { key: 'loto12', label: '12 acertos', count: summary.totalLoto12 ?? 0 },
+                      { key: 'loto11', label: '11 acertos', count: summary.totalLoto11 ?? 0 },
+                    ]
+                  : isQuina
+                  ? [
+                      { key: 'quina', label: 'Quina (5)', count: summary.totalQuinas },
+                      { key: 'quadra', label: 'Quadra (4)', count: summary.totalQuadras },
+                      { key: 'terno', label: 'Terno (3)', count: summary.totalTernos },
+                      { key: 'duque', label: 'Duque (2)', count: summary.totalDuques },
+                    ]
+                  : [
+                      { key: 'sena', label: 'Sena (6)', count: summary.totalSenas },
+                      { key: 'quina', label: 'Quina (5)', count: summary.totalQuinas },
+                      { key: 'quadra', label: 'Quadra (4)', count: summary.totalQuadras },
+                    ]
+                ).map((tier) => (
+                  <div
+                    key={tier.key}
+                    className={`rounded-xl border p-2.5 ${
+                      tier.count > 0
+                        ? 'border-amber-300 bg-white dark:border-amber-500/40 dark:bg-slate-900'
+                        : 'border-slate-200 bg-slate-50 opacity-60 dark:border-slate-700 dark:bg-slate-900/50'
+                    }`}
+                  >
+                    <label className="mb-1 flex items-center justify-between text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                      <span>{tier.label}</span>
+                      <span className="font-mono text-amber-700 dark:text-amber-300">
+                        {tier.count}x
+                      </span>
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={prizeValues[tier.key] ?? 0}
+                      onChange={(e) =>
+                        setPrizeValues((prev) => ({
+                          ...prev,
+                          [tier.key]: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    Prêmio Total Bruto
+                  </div>
+                  <div className="font-mono text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                    {formatBRL(totalPrizeGross)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    Saldo Líquido (Prêmio − Custo)
+                  </div>
+                  <div
+                    className={`font-mono text-2xl font-extrabold ${
+                      netProfit >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {netProfit >= 0 ? '+' : ''}
+                    {formatBRL(netProfit)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-500/40 dark:bg-amber-500/10">
+                  <div className="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300">
+                    Valor por Cota ({activeBolao.quotasCount})
+                  </div>
+                  <div className="font-mono text-2xl font-extrabold text-amber-700 dark:text-amber-300">
+                    {formatBRL(prizePerQuota)}
+                  </div>
+                </div>
+              </div>
+
+              {participants.length > 0 && totalPrizeGross > 0 && (
+                <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-500 dark:bg-slate-800">
+                      <tr>
+                        <th className="px-3 py-2">Participante</th>
+                        <th className="px-3 py-2">Cotas</th>
+                        <th className="px-3 py-2 text-right">A Receber</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {participants.map((p) => (
+                        <tr key={p.id}>
+                          <td className="px-3 py-2 font-semibold text-slate-800 dark:text-slate-100">
+                            {p.name}
+                          </td>
+                          <td className="px-3 py-2 font-mono">{p.quotas}</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                            {formatBRL(p.quotas * prizePerQuota)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Detalhamento jogo a jogo */}
           <div className="space-y-2.5">
             {summary.results.map((res) => {
               const badge =

@@ -9,6 +9,7 @@ import {
 import type { HistoricalApiResponse, LotteryType } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function parseLottery(raw: string | null): LotteryType {
   if (raw === 'quina') return 'quina';
@@ -23,10 +24,14 @@ export async function GET(request: NextRequest) {
 
   try {
     const data = await getHistoricalDraws({ lottery, forceRefresh });
+    const cacheHeader =
+      !forceRefresh && data.cacheLayer !== 'seed'
+        ? 'public, s-maxage=21600, stale-while-revalidate=86400'
+        : 'no-store';
     return NextResponse.json(data, {
       status: 200,
       headers: {
-        'Cache-Control': 'no-store',
+        'Cache-Control': cacheHeader,
       },
     });
   } catch (err) {

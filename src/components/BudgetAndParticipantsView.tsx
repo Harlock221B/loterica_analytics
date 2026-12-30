@@ -850,7 +850,9 @@ export function BudgetAndParticipantsView({
           </table>
         </div>
         <p className="mt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
-          * Bolões organizados por casas lotéricas podem cobrar tarifa adicional de serviço de até 35% sobre o valor da cota.
+          {lottery === 'maismilionaria'
+            ? '* Tabela base com 2 trevos. Ao escolher mais trevos (3=3x, 4=6x, 5=10x, 6=15x), o valor é multiplicado automaticamente.'
+            : '* Bolões organizados por casas lotéricas podem cobrar tarifa adicional de serviço de até 35% sobre o valor da cota.'}
         </p>
       </div>
 

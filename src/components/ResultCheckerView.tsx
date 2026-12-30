@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Check,
+  Clover,
   Copy,
   DollarSign,
   Download,
@@ -38,6 +39,18 @@ const DEFAULT_PRIZE_VALUES: Record<LotteryType, Record<string, number>> = {
   megasena: { sena: 0, quina: 0, quadra: 0 },
   quina: { quina: 0, quadra: 0, terno: 0, duque: 0 },
   lotofacil: { loto15: 0, loto14: 0, loto13: 30, loto12: 12, loto11: 6 },
+  maismilionaria: {
+    mm1: 0,
+    mm2: 0,
+    mm3: 0,
+    mm4: 0,
+    mm5: 0,
+    mm6: 0,
+    mm7: 50,
+    mm8: 24,
+    mm9: 12,
+    mm10: 6,
+  },
 };
 
 export function ResultCheckerView({
@@ -53,8 +66,12 @@ export function ResultCheckerView({
   const spec = getLotterySpec(lottery);
   const isQuina = lottery === 'quina';
   const isLotofacil = lottery === 'lotofacil';
+  const isMaisMilionaria = lottery === 'maismilionaria';
   const [selectedNumbers, setSelectedNumbers] = useState<number[]>(
     latestDraw?.dezenas ?? []
+  );
+  const [selectedTrevos, setSelectedTrevos] = useState<number[]>(
+    latestDraw?.trevos ?? [1, 2]
   );
   const [manualInput, setManualInput] = useState('');
   const [concursoSearch, setConcursoSearch] = useState('');
@@ -71,6 +88,9 @@ export function ResultCheckerView({
 
   useEffect(() => {
     setSelectedNumbers(latestDraw?.dezenas ?? []);
+    if (isMaisMilionaria) {
+      setSelectedTrevos(latestDraw?.trevos ?? [1, 2]);
+    }
     setManualInput('');
     setConcursoSearch('');
     setSearchError(null);
@@ -80,7 +100,15 @@ export function ResultCheckerView({
         ? `Último concurso ${spec.name} (#${latestDraw.concurso})`
         : `Selecione ${spec.drawnBalls} dezenas`
     );
-  }, [lottery, latestDraw, spec.name, spec.drawnBalls]);
+  }, [lottery, isMaisMilionaria, latestDraw, spec.name, spec.drawnBalls]);
+
+  const toggleTrevo = (t: number) => {
+    setSelectedTrevos((prev) => {
+      if (prev.includes(t)) return prev.filter((x) => x !== t);
+      if (prev.length >= 2) return prev;
+      return [...prev, t].sort((a, b) => a - b);
+    });
+  };
 
   const toggleNumber = (num: number) => {
     setSourceLabel('Seleção manual');
@@ -117,6 +145,9 @@ export function ResultCheckerView({
       return;
     }
     setSelectedNumbers([...found.dezenas].sort((a, b) => a - b));
+    if (isMaisMilionaria && found.trevos) {
+      setSelectedTrevos([...found.trevos].sort((a, b) => a - b));
+    }
     setSourceLabel(
       `Concurso #${found.concurso}${found.data ? ` (${found.data.split('-').reverse().join('/')})` : ''}`
     );
@@ -130,6 +161,9 @@ export function ResultCheckerView({
         : latestDraw;
     if (targetDraw) {
       setSelectedNumbers([...targetDraw.dezenas].sort((a, b) => a - b));
+      if (isMaisMilionaria && targetDraw.trevos) {
+        setSelectedTrevos([...targetDraw.trevos].sort((a, b) => a - b));
+      }
       setSourceLabel(
         `Concurso #${targetDraw.concurso}${targetDraw.data ? ` (${targetDraw.data.split('-').reverse().join('/')})` : ''}`
       );
@@ -139,8 +173,13 @@ export function ResultCheckerView({
 
   const summary = useMemo(() => {
     if (!activeBolao || selectedNumbers.length === 0) return null;
-    return checkBolaoResults(activeBolao.games, selectedNumbers, lottery);
-  }, [activeBolao, selectedNumbers, lottery]);
+    return checkBolaoResults(
+      activeBolao.games,
+      selectedNumbers,
+      lottery,
+      isMaisMilionaria ? selectedTrevos : []
+    );
+  }, [activeBolao, selectedNumbers, selectedTrevos, isMaisMilionaria, lottery]);
 
   const recentDraws = useMemo(() => [...allDraws].slice(-20).reverse(), [allDraws]);
   const drawnSet = useMemo(() => new Set(selectedNumbers), [selectedNumbers]);
@@ -148,6 +187,21 @@ export function ResultCheckerView({
   // Cálculo do Rateio de Prêmios
   const totalPrizeGross = useMemo(() => {
     if (!summary) return 0;
+    if (isMaisMilionaria && summary.maismilionariaTotals) {
+      const m = summary.maismilionariaTotals;
+      return (
+        m.f1 * (prizeValues.mm1 ?? 0) +
+        m.f2 * (prizeValues.mm2 ?? 0) +
+        m.f3 * (prizeValues.mm3 ?? 0) +
+        m.f4 * (prizeValues.mm4 ?? 0) +
+        m.f5 * (prizeValues.mm5 ?? 0) +
+        m.f6 * (prizeValues.mm6 ?? 0) +
+        m.f7 * (prizeValues.mm7 ?? 0) +
+        m.f8 * (prizeValues.mm8 ?? 0) +
+        m.f9 * (prizeValues.mm9 ?? 0) +
+        m.f10 * (prizeValues.mm10 ?? 0)
+      );
+    }
     if (isLotofacil) {
       return (
         (summary.totalLoto15 ?? 0) * (prizeValues.loto15 ?? 0) +
@@ -170,7 +224,7 @@ export function ResultCheckerView({
       summary.totalQuinas * (prizeValues.quina ?? 0) +
       summary.totalQuadras * (prizeValues.quadra ?? 0)
     );
-  }, [summary, isLotofacil, isQuina, prizeValues]);
+  }, [summary, isMaisMilionaria, isLotofacil, isQuina, prizeValues]);
 
   const netProfit = activeBolao ? totalPrizeGross - activeBolao.totalCost : 0;
   const prizePerQuota =
@@ -427,6 +481,36 @@ export function ResultCheckerView({
                 );
               })}
             </div>
+
+            {isMaisMilionaria && (
+              <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-500/35 dark:bg-sky-500/10">
+                <div className="mb-2 flex items-center justify-between text-xs font-bold text-sky-900 dark:text-sky-200">
+                  <span className="inline-flex items-center gap-1">
+                    <Clover className="h-3.5 w-3.5" /> 2 Trevos Sorteados ({selectedTrevos.length}/2)
+                  </span>
+                </div>
+                <div className="grid grid-cols-6 gap-2">
+                  {[1, 2, 3, 4, 5, 6].map((t) => {
+                    const active = selectedTrevos.includes(t);
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => toggleTrevo(t)}
+                        className={`flex h-9 items-center justify-center rounded-lg border font-mono text-xs font-extrabold transition ${
+                          active
+                            ? 'border-amber-600 bg-amber-500 text-white shadow-sm'
+                            : 'border-sky-200 bg-white text-slate-600 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        <Clover className="mr-0.5 h-3 w-3" />
+                        {t}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -585,7 +669,20 @@ export function ResultCheckerView({
               </div>
 
               <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-                {(isLotofacil
+                {(isMaisMilionaria && summary.maismilionariaTotals
+                  ? [
+                      { key: 'mm1', label: '6+2 Trevos', count: summary.maismilionariaTotals.f1 },
+                      { key: 'mm2', label: '6+1/0', count: summary.maismilionariaTotals.f2 },
+                      { key: 'mm3', label: '5+2 Trevos', count: summary.maismilionariaTotals.f3 },
+                      { key: 'mm4', label: '5+1/0', count: summary.maismilionariaTotals.f4 },
+                      { key: 'mm5', label: '4+2 Trevos', count: summary.maismilionariaTotals.f5 },
+                      { key: 'mm6', label: '4+1/0', count: summary.maismilionariaTotals.f6 },
+                      { key: 'mm7', label: '3+2 Trevos', count: summary.maismilionariaTotals.f7 },
+                      { key: 'mm8', label: '3+1 Trevo', count: summary.maismilionariaTotals.f8 },
+                      { key: 'mm9', label: '2+2 Trevos', count: summary.maismilionariaTotals.f9 },
+                      { key: 'mm10', label: '2+1 Trevo', count: summary.maismilionariaTotals.f10 },
+                    ]
+                  : isLotofacil
                   ? [
                       { key: 'loto15', label: '15 acertos', count: summary.totalLoto15 ?? 0 },
                       { key: 'loto14', label: '14 acertos', count: summary.totalLoto14 ?? 0 },
@@ -741,6 +838,8 @@ export function ResultCheckerView({
                   ? '12 ACERTOS!'
                   : res.tier === 'loto11'
                   ? '11 ACERTOS!'
+                  : res.tier.startsWith('mm')
+                  ? `FAIXA ${res.tier.slice(2)} (${res.hits}+${res.trevoHits ?? 0}T)!`
                   : 'Sem prêmio';
 
               return (

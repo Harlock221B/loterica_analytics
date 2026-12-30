@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Clover,
   Dices,
   Info,
   RefreshCw,
@@ -100,6 +101,7 @@ export function SequenceAnalyzerView({
   const spec = getLotterySpec(lottery);
   const isQuina = lottery === 'quina';
   const isLotofacil = lottery === 'lotofacil';
+  const isMaisMilionaria = lottery === 'maismilionaria';
 
   const [subMode, setSubMode] = useState<'suggestions' | 'xray'>(
     seedNumbers && seedNumbers.length > 0 ? 'xray' : 'suggestions'
@@ -113,6 +115,7 @@ export function SequenceAnalyzerView({
   const [chosenNumbers, setChosenNumbers] = useState<number[]>(
     seedNumbers && seedNumbers.length > 0 ? [...seedNumbers].sort((a, b) => a - b) : []
   );
+  const [chosenTrevos, setChosenTrevos] = useState<number[]>([1, 2]);
   const [manualInput, setManualInput] = useState('');
 
   useEffect(() => {
@@ -161,11 +164,17 @@ export function SequenceAnalyzerView({
   const xrayReport = useMemo(() => {
     if (!canAnalyze || stats.totalDraws === 0) return null;
     try {
-      return analyzeChosenSequence(chosenNumbers, stats, allDraws, specialMode);
+      return analyzeChosenSequence(
+        chosenNumbers,
+        stats,
+        allDraws,
+        specialMode,
+        isMaisMilionaria ? chosenTrevos : undefined
+      );
     } catch {
       return null;
     }
-  }, [canAnalyze, chosenNumbers, stats, allDraws, specialMode]);
+  }, [canAnalyze, chosenNumbers, chosenTrevos, isMaisMilionaria, stats, allDraws, specialMode]);
 
   const optimization = useMemo(() => {
     if (!canAnalyze || !xrayReport || stats.totalDraws === 0) return null;
@@ -175,6 +184,16 @@ export function SequenceAnalyzerView({
       return null;
     }
   }, [canAnalyze, xrayReport, chosenNumbers, stats, allDraws, specialMode]);
+
+  const toggleChosenTrevo = (t: number) => {
+    setChosenTrevos((prev) => {
+      if (prev.includes(t)) {
+        return prev.length > 2 ? prev.filter((x) => x !== t) : prev;
+      }
+      if (prev.length >= 6) return prev;
+      return [...prev, t].sort((a, b) => a - b);
+    });
+  };
 
   const toggleChosenNumber = (num: number) => {
     setChosenNumbers((prev) => {
@@ -227,6 +246,9 @@ export function SequenceAnalyzerView({
       lottery,
       name: `Seleção Sugerida ${spec.name} (${picked.length}x ${suggestedK} dez.)`,
       gamesDezenas: picked.map((p) => p.analysis.dezenas),
+      ...(isMaisMilionaria
+        ? { gamesTrevos: picked.map((p) => p.analysis.trevos ?? [1, 2]) }
+        : {}),
       quotasCount: 6,
       viradaMode: specialMode,
       stats,
@@ -236,11 +258,12 @@ export function SequenceAnalyzerView({
     setSelectedCardIds([]);
   };
 
-  const handleSaveSingleSequence = (dezenas: number[], label: string) => {
+  const handleSaveSingleSequence = (dezenas: number[], label: string, trevos?: number[]) => {
     const bolao = buildBolaoFromGameLists({
       lottery,
       name: label,
       gamesDezenas: [dezenas],
+      ...(isMaisMilionaria ? { gamesTrevos: [trevos ?? chosenTrevos] } : {}),
       quotasCount: 1,
       viradaMode: specialMode,
       stats,
@@ -331,7 +354,7 @@ export function SequenceAnalyzerView({
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Sequências Sugeridas
+            Palpites Prontos
           </button>
           <button
             type="button"
@@ -343,7 +366,7 @@ export function SequenceAnalyzerView({
             }`}
           >
             <Target className="h-3.5 w-3.5" />
-            Raio-X da Minha Escolha
+            Testar Meus Números
           </button>
         </div>
       </div>
@@ -491,6 +514,12 @@ export function SequenceAnalyzerView({
                           </span>
                         );
                       })}
+                      {isMaisMilionaria && rep.trevos && (
+                        <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 font-mono text-[11px] font-extrabold text-sky-900 dark:bg-sky-500/20 dark:text-sky-200">
+                          <Clover className="h-3 w-3" />
+                          {rep.trevos.join(' · ')}
+                        </span>
+                      )}
                     </div>
 
                     {/* Probabilidades & Backtest */}
@@ -536,6 +565,9 @@ export function SequenceAnalyzerView({
                       type="button"
                       onClick={() => {
                         setChosenNumbers([...rep.dezenas]);
+                        if (isMaisMilionaria && rep.trevos) {
+                          setChosenTrevos([...rep.trevos]);
+                        }
                         setSubMode('xray');
                       }}
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white transition hover:bg-slate-700 dark:bg-white dark:text-slate-900"
@@ -560,7 +592,8 @@ export function SequenceAnalyzerView({
                       onClick={() =>
                         handleSaveSingleSequence(
                           rep.dezenas,
-                          `${card.strategyTitle} — ${spec.name} (${rep.k} dez.)`
+                          `${card.strategyTitle} — ${spec.name} (${rep.k} dez.)`,
+                          rep.trevos
                         )
                       }
                       className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300"
@@ -677,6 +710,38 @@ export function SequenceAnalyzerView({
                 })}
               </div>
 
+              {isMaisMilionaria && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-500/35 dark:bg-sky-500/10">
+                  <div className="mb-2 flex items-center justify-between text-xs font-bold text-sky-900 dark:text-sky-200">
+                    <span className="inline-flex items-center gap-1">
+                      <Clover className="h-3.5 w-3.5" /> Seus Trevos ({chosenTrevos.length}/2–6)
+                    </span>
+                    <span className="text-[10px] font-normal text-sky-700 dark:text-sky-300">
+                      Mínimo 2 trevos
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1.5">
+                    {[1, 2, 3, 4, 5, 6].map((t) => {
+                      const active = chosenTrevos.includes(t);
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => toggleChosenTrevo(t)}
+                          className={`flex h-9 items-center justify-center rounded-lg border font-mono text-xs font-extrabold transition ${
+                            active
+                              ? 'border-amber-600 bg-amber-500 text-white shadow-sm'
+                              : 'border-sky-200 bg-white text-slate-600 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -747,7 +812,7 @@ export function SequenceAnalyzerView({
                               : 'Combinação Inédita'}
                           </span>
                         </div>
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                           {xrayReport.dezenas.map((n) => (
                             <span
                               key={n}
@@ -756,6 +821,12 @@ export function SequenceAnalyzerView({
                               {formatPad2(n)}
                             </span>
                           ))}
+                          {isMaisMilionaria && xrayReport.trevos && (
+                            <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 font-mono text-xs font-extrabold text-sky-900 dark:bg-sky-500/20 dark:text-sky-200">
+                              <Clover className="h-3.5 w-3.5" />
+                              {xrayReport.trevos.join(' · ')}
+                            </span>
+                          )}
                         </div>
                       </div>
 

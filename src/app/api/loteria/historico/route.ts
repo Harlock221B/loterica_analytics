@@ -3,6 +3,7 @@ import { getLotterySpec } from '@/lib/bolaoRules';
 import { CACHE_TTL_MS, getHistoricalDraws } from '@/lib/lotteryApi';
 import {
   SEED_LOTOFACIL_DRAWS,
+  SEED_MAISMILIONARIA_DRAWS,
   SEED_MEGA_DA_VIRADA_DRAWS,
   SEED_QUINA_DRAWS,
 } from '@/lib/seedHistory';
@@ -14,6 +15,7 @@ export const maxDuration = 60;
 function parseLottery(raw: string | null): LotteryType {
   if (raw === 'quina') return 'quina';
   if (raw === 'lotofacil') return 'lotofacil';
+  if (raw === 'maismilionaria') return 'maismilionaria';
   return 'megasena';
 }
 
@@ -48,6 +50,8 @@ export async function GET(request: NextRequest) {
           ? SEED_QUINA_DRAWS
           : lottery === 'lotofacil'
           ? SEED_LOTOFACIL_DRAWS
+          : lottery === 'maismilionaria'
+          ? SEED_MAISMILIONARIA_DRAWS
           : SEED_MEGA_DA_VIRADA_DRAWS,
       source: 'seed',
       fromCache: true,

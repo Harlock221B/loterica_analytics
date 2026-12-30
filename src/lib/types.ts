@@ -1,4 +1,4 @@
-export type LotteryType = 'megasena' | 'quina' | 'lotofacil';
+export type LotteryType = 'megasena' | 'quina' | 'lotofacil' | 'maismilionaria';
 
 export interface LotterySpec {
   id: LotteryType;
@@ -17,17 +17,22 @@ export interface LotterySpec {
   simpleBetPrice: number; // 6.0 | 3.0 | 3.5
   minBolaoReceiptPrice: number; // 18.0 | 15.0 | 14.0
   maxGamesPerReceipt: number; // 10 | 10 | 10
-  gamesPerSheet: number; // 3 (Mega/Lotofácil) | 5 (Quina)
-  expectedAppearancePct: number; // 10.0 | 6.25 | 60.0
-  expectedCycleDraws: number; // 10 | 16 | 1.67
+  gamesPerSheet: number; // 3 (Mega/Lotofácil) | 5 (Quina) | 2 (+Milionária)
+  expectedAppearancePct: number; // 10.0 | 6.25 | 60.0 | 12.0
+  expectedCycleDraws: number; // 10 | 16 | 1.67 | 8.33
+  trevosTotal?: number; // 6 (+Milionária)
+  trevosDrawn?: number; // 2 (+Milionária)
+  minTrevosPerGame?: number; // 2 (+Milionária)
+  maxTrevosPerGame?: number; // 6 (+Milionária)
 }
 
 export interface MegaSenaDraw {
   concurso: number;
   data: string; // ISO YYYY-MM-DD
-  dezenas: number[]; // sorted ascending (6 for Mega-Sena, 5 for Quina)
+  dezenas: number[]; // sorted ascending
+  trevos?: number[]; // 2 trevos sorteados de 1 a 6 (+Milionária)
   isMegaDaVirada: boolean; // mantido por retrocompatibilidade (= isSpecialDraw na Mega)
-  isSpecialDraw?: boolean; // Mega da Virada ou Quina de São João
+  isSpecialDraw?: boolean; // Mega da Virada, Quina de São João ou Lotofácil da Independência
 }
 
 export type LotteryDraw = MegaSenaDraw;
@@ -70,9 +75,12 @@ export interface GeneratorConfig {
   lottery?: LotteryType;
   name?: string;
   gamesCount: number; // 1..50
-  numbersPerGame: number; // 6..15 (Mega) ou 5..15 (Quina)
+  numbersPerGame: number; // 6..15 (Mega) | 5..15 (Quina) | 15..20 (Lotofácil) | 6..12 (+Milionária)
+  trevosPerGame?: number; // 2..6 (+Milionária)
+  fixedTrevos?: number[];
+  excludedTrevos?: number[];
   weightMode: WeightMode;
-  viradaMode: boolean; // usado como "modo especial" (Virada / São João)
+  viradaMode: boolean; // usado como "modo especial" (Virada / São João / Independência)
   fixedNumbers: number[];
   excludedNumbers: number[];
   filters: GeneratorFilters;
@@ -171,6 +179,14 @@ export interface MomentumMetric {
   globalFreq: number;
 }
 
+export interface TrevoMetric {
+  trevo: number;
+  globalFreq: number;
+  recentFreq: number;
+  delay: number;
+  appearanceRatePct: number;
+}
+
 export interface HistoricalStats {
   lottery: LotteryType;
   totalBalls: number;
@@ -180,6 +196,7 @@ export interface HistoricalStats {
   latestDraw: MegaSenaDraw | null;
   earliestDraw: MegaSenaDraw | null;
   numbers: NumberMetric[]; // 0..totalBalls-1
+  trevoStats?: TrevoMetric[]; // 0..5 (+Milionária)
   topFrequent: NumberMetric[];
   topDelayed: NumberMetric[];
   topProbable: NumberMetric[];
@@ -217,6 +234,7 @@ export interface GeneratedGame {
   id: string;
   index: number;
   dezenas: number[];
+  trevos?: number[]; // 2..6 trevos (+Milionária)
   sum: number;
   evens: number;
   odds: number;
@@ -304,6 +322,19 @@ export interface BudgetStrategy {
   highlights: string[];
 }
 
+export interface MaisMilionariaTotals {
+  f1: number; // 6+2
+  f2: number; // 6+1/0
+  f3: number; // 5+2
+  f4: number; // 5+1/0
+  f5: number; // 4+2
+  f6: number; // 4+1/0
+  f7: number; // 3+2
+  f8: number; // 3+1
+  f9: number; // 2+2
+  f10: number; // 2+1
+}
+
 export interface PrizeTierBreakdown {
   senas: number;
   quinas: number;
@@ -317,14 +348,18 @@ export interface PrizeTierBreakdown {
     acertos12: number;
     acertos11: number;
   };
+  maismilionaria?: MaisMilionariaTotals;
 }
 
 export interface GameCheckResult {
   gameId: string;
   gameIndex: number;
   dezenas: number[];
+  trevos?: number[];
   matched: number[];
+  matchedTrevos?: number[];
   hits: number;
+  trevoHits?: number;
   tier:
     | 'sena'
     | 'quina'
@@ -336,12 +371,23 @@ export interface GameCheckResult {
     | 'loto13'
     | 'loto12'
     | 'loto11'
+    | 'mm1'
+    | 'mm2'
+    | 'mm3'
+    | 'mm4'
+    | 'mm5'
+    | 'mm6'
+    | 'mm7'
+    | 'mm8'
+    | 'mm9'
+    | 'mm10'
     | 'none';
   multipliers: PrizeTierBreakdown;
 }
 
 export interface BolaoCheckSummary {
   drawnNumbers: number[];
+  drawnTrevos?: number[];
   results: GameCheckResult[];
   totalSenas: number;
   totalQuinas: number;
@@ -353,6 +399,7 @@ export interface BolaoCheckSummary {
   totalLoto13?: number;
   totalLoto12?: number;
   totalLoto11?: number;
+  maismilionariaTotals?: MaisMilionariaTotals;
   winningGamesCount: number;
 }
 

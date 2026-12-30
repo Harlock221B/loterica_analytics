@@ -120,6 +120,47 @@ export function getWheelPresets(lottery: LotteryType): WheelPreset[] {
     ];
   }
 
+  if (lottery === 'maismilionaria') {
+    return [
+      {
+        id: 'mm-4-4',
+        label: 'Garante Quadra (4 dez.) se acertar 4',
+        shortLabel: 'Quadra se 4 (4/4)',
+        description: 'Cobertura enxuta para grupos de 7 a 10 dezenas na +Milionária.',
+        k: 6,
+        guaranteeHits: 4,
+        ifHits: 4,
+        minPool: 7,
+        maxPool: 10,
+        defaultPool: 8,
+      },
+      {
+        id: 'mm-4-5',
+        label: 'Garante Quadra (4 dez.) se acertar 5',
+        shortLabel: 'Quadra se 5 (4/5)',
+        description: 'Equilíbrio ideal de custo para grupos de 8 a 12 dezenas.',
+        k: 6,
+        guaranteeHits: 4,
+        ifHits: 5,
+        minPool: 8,
+        maxPool: 12,
+        defaultPool: 10,
+      },
+      {
+        id: 'mm-3-3',
+        label: 'Garante Terno (3 dez.) se acertar 3',
+        shortLabel: 'Terno se 3 (3/3)',
+        description: 'Maximiza chance nas faixas de 3 acertos + trevos.',
+        k: 6,
+        guaranteeHits: 3,
+        ifHits: 3,
+        minPool: 8,
+        maxPool: 13,
+        defaultPool: 10,
+      },
+    ];
+  }
+
   return [
     {
       id: 'mega-4-4',

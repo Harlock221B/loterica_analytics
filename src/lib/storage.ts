@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   participantsByBolao: 'megabolao_v2_participants_by_bolao', // Record<bolaoId, Participant[]>
   pixConfig: 'megabolao_v2_pix_config',
   budgetConfig: 'megabolao_v1_budget',
+  hideBeginnerGuide: 'megabolao_v3_hide_guide',
 } as const;
 
 export interface BudgetConfig {
@@ -79,7 +80,11 @@ export function formatWhatsAppShareText(
     }
     group.forEach((game) => {
       const nums = game.dezenas.map(formatPad2).join(' - ');
-      lines.push(`*Jogo ${formatPad2(game.index)}:* ${nums}`);
+      const trevosSuffix =
+        game.trevos && game.trevos.length > 0
+          ? ` | 🍀 Trevos: ${game.trevos.map(formatPad2).join(' - ')}`
+          : '';
+      lines.push(`*Jogo ${formatPad2(game.index)}:* ${nums}${trevosSuffix}`);
     });
   });
 

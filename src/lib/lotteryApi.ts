@@ -7,6 +7,7 @@ import {
   OFFICIAL_MEGA_DA_VIRADA_CONCURSOS,
   OFFICIAL_QUINA_SAO_JOAO_CONCURSOS,
   SEED_LOTOFACIL_DRAWS,
+  SEED_MAISMILIONARIA_DRAWS,
   SEED_MEGA_DA_VIRADA_DRAWS,
   SEED_QUINA_DRAWS,
 } from './seedHistory';
@@ -36,6 +37,14 @@ const LOTOFACIL_MIRROR_URL =
 const LOTOFACIL_LATEST_URL =
   'https://loteriascaixa-api.herokuapp.com/api/lotofacil/latest';
 
+// Endpoints +Milionária
+const MAISMILIONARIA_PRIMARY_URL =
+  'https://loteriascaixa-api.herokuapp.com/api/maismilionaria';
+const MAISMILIONARIA_MIRROR_URL =
+  'https://raw.githubusercontent.com/guilhermeasn/loteria.json/master/data/maismilionaria.json';
+const MAISMILIONARIA_LATEST_URL =
+  'https://loteriascaixa-api.herokuapp.com/api/maismilionaria/latest';
+
 export const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 horas
 const CACHE_DIR = process.env.VERCEL
   ? path.join(os.tmpdir(), 'megabolao-cache')
@@ -63,9 +72,20 @@ interface FallbackRawDraw {
   concurso?: number | string;
   data?: string;
   dezenas?: Array<number | string>;
+  trevos?: Array<number | string>;
+  trevosSorteados?: Array<number | string>;
   observacao?: string | null;
   especial?: boolean;
   tipoJogo?: string;
+}
+
+function normalizeTrevos(raw?: Array<number | string>): number[] | undefined {
+  if (!Array.isArray(raw) || raw.length !== 2) return undefined;
+  const nums = raw.map((n) => Number.parseInt(String(n), 10));
+  if (nums.some((n) => !Number.isInteger(n) || n < 1 || n > 6)) return undefined;
+  const unique = Array.from(new Set(nums));
+  if (unique.length !== 2) return undefined;
+  return unique.sort((a, b) => a - b);
 }
 
 function getMemCacheStore(): Partial<Record<LotteryType, CachedPayload>> {
@@ -151,6 +171,9 @@ export function detectIsSpecialDraw(
   if (lottery === 'megasena') {
     return detectIsMegaDaVirada(concurso, isoDate, meta, yearsWithDec31Draw);
   }
+  if (lottery === 'maismilionaria') {
+    return false;
+  }
 
   if (lottery === 'lotofacil') {
     if (OFFICIAL_LOTOFACIL_INDEPENDENCIA_CONCURSOS.has(concurso)) return true;
@@ -194,6 +217,7 @@ function finalizeDraws(
     concurso: number;
     data: string;
     dezenas: number[];
+    trevos?: number[];
     meta?: { observacao?: string | null; especial?: boolean; tipoJogo?: string };
   }>
 ): MegaSenaDraw[] {
@@ -203,6 +227,7 @@ function finalizeDraws(
       concurso: number;
       data: string;
       dezenas: number[];
+      trevos?: number[];
       meta?: { observacao?: string | null; especial?: boolean; tipoJogo?: string };
     }
   >();
@@ -234,6 +259,7 @@ function finalizeDraws(
         concurso: item.concurso,
         data: item.data,
         dezenas: item.dezenas,
+        ...(item.trevos ? { trevos: item.trevos } : {}),
         isMegaDaVirada: lottery === 'megasena' ? special : false,
         isSpecialDraw: special,
       };
@@ -299,6 +325,7 @@ async function fetchLoteriasCaixaList(
     concurso: number;
     data: string;
     dezenas: number[];
+    trevos?: number[];
     meta?: { observacao?: string | null; especial?: boolean; tipoJogo?: string };
   }> = [];
 
@@ -308,10 +335,15 @@ async function fetchLoteriasCaixaList(
     const data = normalizeDateToIso(String(row.data ?? ''));
     const dezenas = row.dezenas ? normalizeNumbers(row.dezenas, lottery) : null;
     if (!Number.isInteger(concurso) || !dezenas) continue;
+    const trevos =
+      lottery === 'maismilionaria'
+        ? normalizeTrevos(row.trevos ?? row.trevosSorteados)
+        : undefined;
     parsed.push({
       concurso,
       data,
       dezenas,
+      ...(trevos ? { trevos } : {}),
       meta: {
         observacao: row.observacao,
         especial: row.especial,
@@ -321,7 +353,8 @@ async function fetchLoteriasCaixaList(
   }
 
   const finalized = finalizeDraws(lottery, parsed);
-  if (finalized.length < 100) {
+  const minRequired = lottery === 'maismilionaria' ? 20 : 100;
+  if (finalized.length < minRequired) {
     throw new Error(`API LoteriasCaixa (${lottery}) retornou poucos concursos (${finalized.length}).`);
   }
   return finalized;
@@ -428,6 +461,8 @@ export async function getHistoricalDraws(options?: {
       ? 'quina'
       : options?.lottery === 'lotofacil'
       ? 'lotofacil'
+      : options?.lottery === 'maismilionaria'
+      ? 'maismilionaria'
       : 'megasena';
   const forceRefresh = options?.forceRefresh ?? false;
   const now = Date.now();
@@ -477,6 +512,48 @@ export async function getHistoricalDraws(options?: {
       return buildResponse(fresh, false, 'network');
     } catch (err) {
       errors.push(err instanceof Error ? err.message : 'Erro espelho GitHub Mega-Sena');
+    }
+  } else if (lottery === 'maismilionaria') {
+    try {
+      const draws = await fetchLoteriasCaixaList(
+        MAISMILIONARIA_PRIMARY_URL,
+        'maismilionaria',
+        20_000
+      );
+      const fresh: CachedPayload = {
+        lottery,
+        draws,
+        source: 'loteriascaixa',
+        fetchedAtMs: Date.now(),
+      };
+      memStore[lottery] = fresh;
+      await writeFileCache(fresh);
+      return buildResponse(fresh, false, 'network');
+    } catch (err) {
+      errors.push(
+        err instanceof Error ? err.message : 'Erro API LoteriasCaixa +Milionária'
+      );
+    }
+
+    try {
+      const draws = await fetchGithubMirror(
+        MAISMILIONARIA_MIRROR_URL,
+        'maismilionaria',
+        MAISMILIONARIA_LATEST_URL
+      );
+      const fresh: CachedPayload = {
+        lottery,
+        draws,
+        source: 'github-mirror',
+        fetchedAtMs: Date.now(),
+      };
+      memStore[lottery] = fresh;
+      await writeFileCache(fresh);
+      return buildResponse(fresh, false, 'network');
+    } catch (err) {
+      errors.push(
+        err instanceof Error ? err.message : 'Erro espelho GitHub +Milionária'
+      );
     }
   } else if (lottery === 'lotofacil') {
     try {
@@ -552,6 +629,8 @@ export async function getHistoricalDraws(options?: {
       ? SEED_QUINA_DRAWS
       : lottery === 'lotofacil'
       ? SEED_LOTOFACIL_DRAWS
+      : lottery === 'maismilionaria'
+      ? SEED_MAISMILIONARIA_DRAWS
       : SEED_MEGA_DA_VIRADA_DRAWS;
   const spec = getLotterySpec(lottery);
   const seedPayload: CachedPayload = {

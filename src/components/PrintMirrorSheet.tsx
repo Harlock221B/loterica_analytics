@@ -110,6 +110,11 @@ export function PrintMirrorSheet({
 
                   <div className="mt-1 flex justify-between text-[9px] text-zinc-600">
                     <span>Soma: {game.sum}</span>
+                    {game.trevos && game.trevos.length > 0 && (
+                      <span className="font-bold text-zinc-900">
+                        Trevos: {game.trevos.join(' · ')}
+                      </span>
+                    )}
                     <span>
                       {game.evens}P / {game.odds}I
                     </span>

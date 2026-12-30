@@ -7,6 +7,9 @@ import {
   Ban,
   BarChart2,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Clover,
   Dices,
   Edit3,
   FileText,
@@ -100,14 +103,14 @@ const WEIGHT_MODES: Array<{
 }> = [
   {
     id: 'probabilidade',
-    title: 'Máxima Probabilidade (Elite)',
-    desc: 'Torneio Best-of-50 • afinidade de pares • fechamento de ternos/quadras inéditos',
-    badge: 'MAIOR % DE ACERTO',
+    title: 'Inteligente — Melhores Chances (Recomendado)',
+    desc: 'Equilibra números fortes, duplas frequentes e boa cobertura no bolão',
+    badge: 'MAIS USADO',
   },
-  { id: 'hibrido', title: 'Híbrido', desc: '35% global • 25% recente • 40% atraso' },
-  { id: 'equilibrado', title: 'Equilibrado (Puro)', desc: 'Peso 1.0 • 100% filtros e cobertura' },
-  { id: 'quentes', title: 'Quentes', desc: 'Prioriza mais sorteadas (global + 100)' },
-  { id: 'atrasados', title: 'Atrasados', desc: 'Prioriza dezenas há mais tempo sem sair' },
+  { id: 'hibrido', title: 'Misto (Equilíbrio Geral)', desc: 'Mistura mais sorteados + recentes + atrasados' },
+  { id: 'equilibrado', title: 'Aleatório Inteligente', desc: 'Sem preferência de número — foco em filtros e variedade' },
+  { id: 'quentes', title: 'Números que Mais Saem', desc: 'Dá preferência aos números mais sorteados da história' },
+  { id: 'atrasados', title: 'Números Atrasados', desc: 'Dá preferência aos que estão há mais tempo sem sair' },
 ];
 
 const QUICK_GAMES_COUNTS = [3, 6, 10, 15, 20];
@@ -130,14 +133,17 @@ export function BolaoGeneratorView({
   const spec = getLotterySpec(lottery);
   const isQuina = lottery === 'quina';
   const isLotofacil = lottery === 'lotofacil';
+  const isMaisMilionaria = lottery === 'maismilionaria';
   const isVirada = lottery === 'megasena' && specialMode;
 
   const [genMode, setGenMode] = useState<'stats' | 'wheel' | 'manual'>('stats');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [bolaoName, setBolaoName] = useState('');
   const [gamesCount, setGamesCount] = useState<number>(presetRequest?.gamesCount ?? 6);
   const [numbersPerGame, setNumbersPerGame] = useState<number>(
     presetRequest?.numbersPerGame ?? spec.minNumbersPerGame
   );
+  const [trevosPerGame, setTrevosPerGame] = useState<number>(2);
   const [quotasCount, setQuotasCount] = useState<number>(6);
   const [weightMode, setWeightMode] = useState<WeightMode>(
     presetRequest?.weightMode ?? 'probabilidade'
@@ -261,6 +267,9 @@ export function BolaoGeneratorView({
           manualName.trim() ||
           `Bolão Manual ${spec.name} (${manualParsed.validGames.length} jogos)`,
         gamesDezenas: manualParsed.validGames,
+        ...(isMaisMilionaria && manualParsed.validTrevos
+          ? { gamesTrevos: manualParsed.validTrevos }
+          : {}),
         quotasCount: manualQuotas,
         viradaMode: specialMode,
         stats,
@@ -339,7 +348,10 @@ export function BolaoGeneratorView({
     spec.minNumbersPerGame,
     Math.min(spec.maxNumbersPerGame, numbersPerGame)
   );
-  const priceRule = useMemo(() => getPriceRule(clampedK, lottery), [clampedK, lottery]);
+  const priceRule = useMemo(
+    () => getPriceRule(clampedK, lottery, isMaisMilionaria ? trevosPerGame : 2),
+    [clampedK, lottery, isMaisMilionaria, trevosPerGame]
+  );
   const estimatedCost = priceRule.price * gamesCount;
   const estimatedQuota = estimatedCost / Math.max(1, quotasCount);
 
@@ -403,6 +415,7 @@ export function BolaoGeneratorView({
           name: bolaoName.trim() || undefined,
           gamesCount,
           numbersPerGame: clampedK,
+          ...(isMaisMilionaria ? { trevosPerGame } : {}),
           weightMode: modeToUse,
           viradaMode: specialMode,
           fixedNumbers,
@@ -449,16 +462,21 @@ export function BolaoGeneratorView({
   const activeSpec = getLotterySpec(activeBolao?.config.lottery ?? lottery);
   const activeIsQuina = activeSpec.id === 'quina';
   const activeIsLotofacil = activeSpec.id === 'lotofacil';
+  const activeIsMaisMilionaria = activeSpec.id === 'maismilionaria';
   const maxHeat = activeBolao ? Math.max(1, ...activeBolao.heatmap) : 1;
 
   const cardClass =
     'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800';
-  const accentBtn = isLotofacil
+  const accentBtn = isMaisMilionaria
+    ? 'from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500'
+    : isLotofacil
     ? 'from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500'
     : isQuina
     ? 'from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500'
     : 'from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500';
-  const activeBallClass = activeIsLotofacil
+  const activeBallClass = activeIsMaisMilionaria
+    ? 'bg-sky-100 text-sky-900 ring-1 ring-sky-300 dark:bg-sky-500/25 dark:text-sky-200 dark:ring-sky-400/40'
+    : activeIsLotofacil
     ? 'bg-purple-100 text-purple-900 ring-1 ring-purple-300 dark:bg-purple-500/25 dark:text-purple-200 dark:ring-purple-400/40'
     : activeIsQuina
     ? 'bg-indigo-100 text-indigo-900 ring-1 ring-indigo-300 dark:bg-indigo-500/25 dark:text-indigo-200 dark:ring-indigo-400/40'
@@ -953,6 +971,33 @@ export function BolaoGeneratorView({
               </div>
             </div>
 
+            {isMaisMilionaria && (
+              <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-500/35 dark:bg-sky-500/10">
+                <div className="mb-2 flex items-center justify-between text-xs font-bold text-sky-900 dark:text-sky-200">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clover className="h-4 w-4" /> Quantos Trevos por jogo?
+                  </span>
+                  <span className="font-mono">{trevosPerGame} trevos (de 1 a 6)</span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[2, 3, 4, 5, 6].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTrevosPerGame(t)}
+                      className={`rounded-lg border py-1.5 font-mono text-xs font-extrabold transition ${
+                        trevosPerGame === t
+                          ? 'border-sky-700 bg-sky-600 text-white shadow-sm'
+                          : 'border-sky-200 bg-white text-sky-800 hover:bg-sky-100 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300'
+                      }`}
+                    >
+                      {t} T
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Modos de ponderação */}
             <div className="mt-5">
               <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -997,13 +1042,30 @@ export function BolaoGeneratorView({
               </div>
             </div>
 
-            {/* 7 Filtros combinatórios */}
+            {/* 7 Filtros combinatórios (colapsável para simplicidade) */}
             <div className="mt-5">
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <Filter className="h-3.5 w-3.5" />
-                Filtros Combinatórios Inteligentes ({stats.totalDraws.toLocaleString('pt-BR')} conc.)
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Filter className="h-3.5 w-3.5 text-emerald-600" />
+                  Personalizar Filtros Avançados (opcional)
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                    {Object.values(filters).filter(Boolean).length}/7 ligados
+                  </span>
+                  {showAdvancedFilters ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
+                </span>
+              </button>
+              {showAdvancedFilters && (
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {(
                   [
                     {
@@ -1082,6 +1144,7 @@ export function BolaoGeneratorView({
                   );
                 })}
               </div>
+              )}
             </div>
 
             {/* Alertas automáticos da Caixa */}
@@ -1590,6 +1653,12 @@ export function BolaoGeneratorView({
                             {formatPad2(n)}
                           </span>
                         ))}
+                        {game.trevos && game.trevos.length > 0 && (
+                          <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-2 py-0.5 font-mono text-[10px] font-extrabold text-sky-900 dark:bg-sky-500/20 dark:text-sky-200">
+                            <Clover className="h-2.5 w-2.5" />
+                            {game.trevos.join('·')}
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
                         {report && (

@@ -11,6 +11,7 @@ import type {
 export const TOTAL_SENAS_UNIVERSE = 50_063_860; // C(60, 6)
 export const TOTAL_QUINA_UNIVERSE = 24_040_016; // C(80, 5)
 export const TOTAL_LOTOFACIL_UNIVERSE = 3_268_760; // C(25, 15)
+export const TOTAL_MAISMILIONARIA_UNIVERSE = 238_360_500; // C(50, 6) * C(6, 2)
 export const TOTAL_QUADS_UNIVERSE = 487_635; // C(60, 4)
 export const TOTAL_TRIPLES_UNIVERSE = 34_220; // C(60, 3)
 export const TOTAL_PAIRS_UNIVERSE = 1_770; // C(60, 2)
@@ -41,11 +42,12 @@ export function popcount32(x: number): number {
 
 export function calculateSingleGameHitProbabilities(
   k: number,
-  lottery: LotteryType = 'megasena'
+  lottery: LotteryType = 'megasena',
+  trevosK = 2
 ): SingleGameHitProbabilities {
   const spec = getLotterySpec(lottery);
-  const N = spec.totalBalls; // 60, 80 ou 25
-  const D = spec.drawnBalls; // 6, 5 ou 15
+  const N = spec.totalBalls; // 60, 80, 25 ou 50
+  const D = spec.drawnBalls; // 6, 5, 15 ou 6
   const universe = combinations(N, D);
   const clampedK = Math.max(spec.minNumbersPerGame, Math.min(20, Math.floor(k)));
   const exact: number[] = [];
@@ -53,6 +55,33 @@ export function calculateSingleGameHitProbabilities(
   for (let h = 0; h <= D; h++) {
     const prob = (combinations(clampedK, h) * combinations(N - clampedK, D - h)) / universe;
     exact.push(prob);
+  }
+
+  if (lottery === 'maismilionaria') {
+    const safeT = Math.max(2, Math.min(6, Math.floor(trevosK)));
+    const pTrevo2 = combinations(safeT, 2) / 15; // C(6,2) = 15
+    const pTrevo1 = (combinations(safeT, 1) * combinations(6 - safeT, 1)) / 15;
+    const pTrevo1Plus = pTrevo2 + pTrevo1;
+    const sena6 = (exact[6] ?? 0) * pTrevo2; // 6+2 (prêmio principal)
+    const quina5Plus = (exact[5] ?? 0) + (exact[6] ?? 0);
+    const quadra4Plus = (exact[4] ?? 0) + quina5Plus;
+    const terno3Plus = (exact[3] ?? 0) * pTrevo1Plus + quadra4Plus;
+    const officialPrizePlus =
+      (exact[6] ?? 0) +
+      (exact[5] ?? 0) +
+      (exact[4] ?? 0) +
+      ((exact[3] ?? 0) + (exact[2] ?? 0)) * pTrevo1Plus;
+    return {
+      lottery,
+      k: clampedK,
+      exact,
+      duque2Plus: officialPrizePlus,
+      terno3Plus,
+      quadra4Plus,
+      quina5Plus,
+      sena6,
+      officialPrizePlus,
+    };
   }
 
   if (lottery === 'lotofacil') {
@@ -268,7 +297,10 @@ export function analyzeBolaoProbabilities(
   const games = bolao.games;
   const totalGames = games.length;
   const k = bolao.config.numbersPerGame;
-  const singleProb = calculateSingleGameHitProbabilities(k, lottery);
+  const trevosK = bolao.config.trevosPerGame ?? 2;
+  const singleProb = calculateSingleGameHitProbabilities(k, lottery, trevosK);
+  const effectiveMainUniverse =
+    lottery === 'maismilionaria' ? TOTAL_MAISMILIONARIA_UNIVERSE : mainUniverse;
 
   const pairsSet = new Set<number>();
   const triplesSet = new Set<number>();
@@ -332,7 +364,10 @@ export function analyzeBolaoProbabilities(
       : 0;
 
   // Probabilidades matemáticas
-  const mathMainProb = uniqueMain / mainUniverse;
+  const mathMainProb =
+    lottery === 'maismilionaria'
+      ? Math.min(1, totalGames * singleProb.sena6)
+      : uniqueMain / effectiveMainUniverse;
   let mathSena6Prob = 0;
   let mathQuina5PlusProb = 0;
   let mathQuadra4PlusProb = 0;
@@ -380,7 +415,8 @@ export function analyzeBolaoProbabilities(
     const effectivePairGames =
       totalGames * (totalPairSlots > 0 ? uniquePairs / totalPairSlots : 1);
 
-    mathSena6Prob = lottery === 'megasena' ? mathMainProb : 0;
+    mathSena6Prob =
+      lottery === 'megasena' || lottery === 'maismilionaria' ? mathMainProb : 0;
     mathQuina5PlusProb =
       lottery === 'quina'
         ? mathMainProb
@@ -413,7 +449,9 @@ export function analyzeBolaoProbabilities(
       )
     );
     mathOfficialPrizeProb =
-      lottery === 'quina' ? mathDuque2PlusProb : mathQuadra4PlusProb;
+      lottery === 'quina' || lottery === 'maismilionaria'
+        ? mathDuque2PlusProb
+        : mathQuadra4PlusProb;
   }
 
   // Backtest histórico bitwise (90 bits)

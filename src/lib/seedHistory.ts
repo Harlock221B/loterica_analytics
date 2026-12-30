@@ -120,3 +120,30 @@ export const SEED_QUINA_DRAWS: MegaSenaDraw[] = [
   { concurso: 7051, data: '2026-06-28', dezenas: [19, 32, 50, 73, 75], isMegaDaVirada: false, isSpecialDraw: true },
   { concurso: 7195, data: '2026-12-24', dezenas: [11, 27, 42, 51, 68], isMegaDaVirada: false, isSpecialDraw: false },
 ];
+
+/**
+ * Snapshot offline de segurança da +Milionária (6 dezenas de 01–50 + 2 trevos de 01–06).
+ * Utilizado SOMENTE se as APIs externas e o cache em disco falharem.
+ */
+export const SEED_MAISMILIONARIA_DRAWS: MegaSenaDraw[] = [
+  { concurso: 1, data: '2022-05-28', dezenas: [1, 3, 7, 15, 23, 44], trevos: [2, 4], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 2, data: '2022-06-04', dezenas: [13, 18, 33, 38, 41, 47], trevos: [1, 6], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 10, data: '2022-07-30', dezenas: [4, 12, 24, 31, 39, 48], trevos: [3, 5], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 25, data: '2022-11-12', dezenas: [5, 14, 21, 29, 37, 46], trevos: [1, 4], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 50, data: '2023-05-06', dezenas: [2, 11, 19, 28, 36, 49], trevos: [2, 5], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 75, data: '2023-08-30', dezenas: [6, 15, 22, 32, 40, 45], trevos: [3, 6], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 100, data: '2023-11-25', dezenas: [8, 17, 25, 34, 42, 50], trevos: [1, 2], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 125, data: '2024-02-21', dezenas: [3, 10, 20, 30, 38, 43], trevos: [4, 6], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 150, data: '2024-05-18', dezenas: [7, 16, 26, 35, 41, 48], trevos: [2, 3], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 175, data: '2024-08-14', dezenas: [9, 13, 24, 31, 44, 49], trevos: [1, 5], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 200, data: '2024-11-09', dezenas: [2, 14, 22, 33, 39, 46], trevos: [2, 6], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 225, data: '2025-02-05', dezenas: [5, 12, 27, 36, 43, 50], trevos: [3, 4], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 250, data: '2025-05-03', dezenas: [1, 18, 25, 32, 40, 47], trevos: [1, 3], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 275, data: '2025-07-30', dezenas: [4, 15, 23, 34, 42, 48], trevos: [4, 5], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 300, data: '2025-10-25', dezenas: [8, 19, 28, 37, 45, 49], trevos: [2, 4], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 325, data: '2026-01-21', dezenas: [6, 11, 21, 29, 38, 46], trevos: [1, 6], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 350, data: '2026-04-18', dezenas: [3, 16, 24, 33, 41, 50], trevos: [3, 5], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 375, data: '2026-07-15', dezenas: [7, 13, 20, 31, 44, 47], trevos: [2, 6], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 400, data: '2026-10-10', dezenas: [9, 17, 26, 35, 43, 48], trevos: [1, 4], isMegaDaVirada: false, isSpecialDraw: false },
+  { concurso: 419, data: '2026-12-27', dezenas: [17, 21, 26, 34, 37, 41], trevos: [1, 6], isMegaDaVirada: false, isSpecialDraw: false },
+];

@@ -18,6 +18,7 @@ import type {
   RepeatDistributionBucket,
   StructuralAverages,
   SumBucket,
+  TrevoMetric,
   WeightMode,
 } from './types';
 
@@ -63,8 +64,12 @@ function inferLotteryFromDraws(draws: MegaSenaDraw[], explicit?: LotteryType): L
   const sample = draws[0];
   if (sample && sample.dezenas.length === 15) return 'lotofacil';
   if (sample && sample.dezenas.length === 5) return 'quina';
+  if (sample && Array.isArray(sample.trevos) && sample.trevos.length === 2) {
+    return 'maismilionaria';
+  }
   for (let i = 0; i < Math.min(draws.length, 25); i++) {
     if (draws[i].dezenas.length === 15) return 'lotofacil';
+    if (draws[i].trevos && draws[i].trevos!.length === 2) return 'maismilionaria';
     if (draws[i].dezenas.some((n) => n > 60)) return 'quina';
   }
   return 'megasena';
@@ -102,6 +107,13 @@ export function calculateHistoricalStats(
   const viradaFreq = new Array<number>(totalBalls).fill(0);
   const lastSeenIdx = new Array<number>(totalBalls).fill(-1);
   const lastConcurso = new Array<number | null>(totalBalls).fill(null);
+
+  // Estatísticas de Trevos (+Milionária: 1..6)
+  const trevoGlobalFreq = new Array<number>(6).fill(0);
+  const trevoRecentFreq = new Array<number>(6).fill(0);
+  const trevoLastSeenIdx = new Array<number>(6).fill(-1);
+  let trevoDrawsCount = 0;
+  let trevoRecentDrawsCount = 0;
 
   const pairMatrix: number[][] = Array.from({ length: totalBalls }, () =>
     new Array<number>(totalBalls).fill(0)
@@ -224,6 +236,19 @@ export function calculateHistoricalStats(
       }
     }
     prevDrawSet = currentSet;
+
+    if (lottery === 'maismilionaria' && Array.isArray(draw.trevos) && draw.trevos.length > 0) {
+      trevoDrawsCount += 1;
+      if (i >= recentStartIdx) trevoRecentDrawsCount += 1;
+      for (const tr of draw.trevos) {
+        const tIdx = tr - 1;
+        if (tIdx >= 0 && tIdx < 6) {
+          trevoGlobalFreq[tIdx] += 1;
+          if (i >= recentStartIdx) trevoRecentFreq[tIdx] += 1;
+          trevoLastSeenIdx[tIdx] = i;
+        }
+      }
+    }
 
     drawsInCycle += 1;
     if (cycleSeen.size >= totalBalls) {
@@ -390,6 +415,18 @@ export function calculateHistoricalStats(
           [220, 229],
           [230, 270],
         ]
+      : lottery === 'maismilionaria'
+      ? [
+          [21, 89],
+          [90, 109],
+          [110, 129],
+          [130, 149],
+          [150, 169],
+          [170, 189],
+          [190, 209],
+          [210, 229],
+          [230, 285],
+        ]
       : lottery === 'quina'
       ? [
           [15, 119],
@@ -541,6 +578,30 @@ export function calculateHistoricalStats(
     }))
     .sort((a, b) => b.deltaPct - a.deltaPct || a.dezena - b.dezena);
 
+  const trevoStats: TrevoMetric[] | undefined =
+    lottery === 'maismilionaria'
+      ? Array.from({ length: 6 }, (_, idx) => {
+          const delay =
+            totalDraws === 0
+              ? 0
+              : trevoLastSeenIdx[idx] === -1
+              ? trevoDrawsCount
+              : totalDraws - 1 - trevoLastSeenIdx[idx];
+          const rate =
+            trevoDrawsCount > 0
+              ? Number(((trevoGlobalFreq[idx] / trevoDrawsCount) * 100).toFixed(1))
+              : 33.3;
+          void trevoRecentDrawsCount;
+          return {
+            trevo: idx + 1,
+            globalFreq: trevoGlobalFreq[idx],
+            recentFreq: trevoRecentFreq[idx],
+            delay,
+            appearanceRatePct: rate,
+          };
+        })
+      : undefined;
+
   return {
     lottery,
     totalBalls,
@@ -550,6 +611,7 @@ export function calculateHistoricalStats(
     latestDraw: totalDraws > 0 ? sorted[totalDraws - 1] : null,
     earliestDraw: totalDraws > 0 ? sorted[0] : null,
     numbers,
+    ...(trevoStats ? { trevoStats } : {}),
     topFrequent,
     topDelayed,
     topProbable,
@@ -1272,7 +1334,38 @@ export function generateBolao(
   }
 
   const coverageCount = usageCounts.filter((c) => c > 0).length;
-  const priceRule = getPriceRule(k, lottery);
+  const trevosPerGame =
+    lottery === 'maismilionaria'
+      ? Math.max(2, Math.min(6, Math.floor(config.trevosPerGame ?? 2)))
+      : 2;
+
+  // Sorteio ponderado dos Trevos para a +Milionária (com penalização de repetição para cobrir pares)
+  if (lottery === 'maismilionaria') {
+    const fixedT = Array.from(new Set(config.fixedTrevos ?? []))
+      .filter((t) => t >= 1 && t <= 6)
+      .slice(0, trevosPerGame);
+    const exclT = new Set((config.excludedTrevos ?? []).filter((t) => !fixedT.includes(t)));
+    const poolT = [1, 2, 3, 4, 5, 6].filter((t) => !fixedT.includes(t) && !exclT.has(t));
+    const neededT = Math.max(0, Math.min(poolT.length, trevosPerGame - fixedT.length));
+    const trevoBaseW = [1, 2, 3, 4, 5, 6].map((t) => {
+      if (config.weightMode === 'equilibrado') return 1.0;
+      const m = stats.trevoStats?.[t - 1];
+      if (!m) return 1.0;
+      if (config.weightMode === 'atrasados') return 0.5 + m.delay * 0.25;
+      if (config.weightMode === 'quentes') return 0.5 + m.globalFreq * 0.08 + m.recentFreq * 0.12;
+      return 0.7 + m.appearanceRatePct * 0.02 + m.delay * 0.12;
+    });
+    const trevoUsage = new Array<number>(6).fill(0);
+    games.forEach((game) => {
+      const dynW = poolT.map((t) => trevoBaseW[t - 1] / (1 + 0.75 * trevoUsage[t - 1]));
+      const picked = weightedSampleWithoutReplacement(poolT, dynW, neededT, rng);
+      const finalT = [...fixedT, ...picked].sort((a, b) => a - b);
+      for (const t of finalT) trevoUsage[t - 1] += 1;
+      game.trevos = finalT;
+    });
+  }
+
+  const priceRule = getPriceRule(k, lottery, trevosPerGame);
   const totalCost = priceRule.price * games.length;
   const rawQuotas = config.quotasCount ?? Math.min(priceRule.maxQuotas, 6);
   const quotasCount = Math.max(1, Math.min(100, rawQuotas));
@@ -1335,7 +1428,11 @@ export function recomputeBolaoMetrics(
     for (const n of dezenas) {
       heatmap[n - 1] += 1;
     }
-    totalCost += getPriceRule(dezenas.length, lottery).price;
+    totalCost += getPriceRule(
+      dezenas.length,
+      lottery,
+      lottery === 'maismilionaria' ? g.trevos?.length ?? bolao.config.trevosPerGame ?? 2 : 2
+    ).price;
     const affinityScorePct =
       stats && stats.lottery === lottery
         ? computeGameAffinityScore(dezenas, stats, bolao.config.viradaMode)

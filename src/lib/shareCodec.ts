@@ -16,6 +16,7 @@ interface CompactSharedPayload {
   q: number;
   s?: 1;
   g: number[][];
+  t?: number[][];
   p?: string;
 }
 
@@ -69,6 +70,9 @@ export function encodeBolaoToHash(bolao: GeneratedBolao, pixKey?: string): strin
     q: bolao.quotasCount,
     ...(bolao.config.viradaMode ? { s: 1 } : {}),
     g: bolao.games.map((game) => game.dezenas),
+    ...(bolao.config.lottery === 'maismilionaria'
+      ? { t: bolao.games.map((game) => game.trevos ?? [1, 2]) }
+      : {}),
     ...(pixKey && pixKey.trim() ? { p: pixKey.trim().slice(0, 77) } : {}),
   };
 
@@ -109,6 +113,8 @@ export function decodeBolaoFromHash(
         ? 'quina'
         : parsed.l === 'lotofacil'
         ? 'lotofacil'
+        : parsed.l === 'maismilionaria'
+        ? 'maismilionaria'
         : 'megasena';
     const spec = getLotterySpec(lottery);
 
@@ -141,6 +147,9 @@ export function decodeBolaoFromHash(
       lottery,
       name: safeName,
       gamesDezenas: games,
+      ...(lottery === 'maismilionaria' && Array.isArray(parsed.t)
+        ? { gamesTrevos: parsed.t }
+        : {}),
       quotasCount,
       viradaMode: parsed.s === 1,
       stats: stats && stats.lottery === lottery ? stats : undefined,

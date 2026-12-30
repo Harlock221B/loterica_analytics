@@ -78,6 +78,31 @@ export const LOTTERY_SPECS: Record<LotteryType, LotterySpec> = {
     expectedAppearancePct: 60.0,
     expectedCycleDraws: 1.67,
   },
+  maismilionaria: {
+    id: 'maismilionaria',
+    name: '+Milionária',
+    shortName: '+Milionária',
+    specialName: '+Milionária',
+    specialShortName: '+Milionária',
+    totalBalls: 50,
+    drawnBalls: 6,
+    minNumbersPerGame: 6,
+    maxNumbersPerGame: 12,
+    gridRows: 5,
+    gridCols: 10,
+    minPrizeHits: 2,
+    antiSplitThreshold: 31,
+    simpleBetPrice: 6.0,
+    minBolaoReceiptPrice: 12.0,
+    maxGamesPerReceipt: 10,
+    gamesPerSheet: 2,
+    expectedAppearancePct: 12.0,
+    expectedCycleDraws: 8.33,
+    trevosTotal: 6,
+    trevosDrawn: 2,
+    minTrevosPerGame: 2,
+    maxTrevosPerGame: 6,
+  },
 };
 
 export function getLotterySpec(lottery: LotteryType = 'megasena'): LotterySpec {
@@ -143,18 +168,63 @@ export const LOTOFACIL_TABLE_2026: BetPriceRule[] = [
   { dezenas: 20, simpleEquiv: 15504, price: 54264.0, minBolaoGames: 1, minBolaoPrice: 54264.0, minQuotas: 2, maxQuotas: 100, minQuotaPrice: 542.64 },
 ];
 
+/**
+ * Tabela oficial de preços da +Milionária (6 a 12 dezenas com base de 2 trevos).
+ */
+export const MAISMILIONARIA_TABLE_2026: BetPriceRule[] = [
+  { dezenas: 6, simpleEquiv: 1, price: 6.0, minBolaoGames: 2, minBolaoPrice: 12.0, minQuotas: 2, maxQuotas: 100, minQuotaPrice: 6.0 },
+  { dezenas: 7, simpleEquiv: 7, price: 42.0, minBolaoGames: 1, minBolaoPrice: 42.0, minQuotas: 2, maxQuotas: 100, minQuotaPrice: 6.0 },
+  { dezenas: 8, simpleEquiv: 28, price: 168.0, minBolaoGames: 1, minBolaoPrice: 168.0, minQuotas: 2, maxQuotas: 100, minQuotaPrice: 6.0 },
+  { dezenas: 9, simpleEquiv: 84, price: 504.0, minBolaoGames: 1, minBolaoPrice: 504.0, minQuotas: 2, maxQuotas: 100, minQuotaPrice: 6.0 },
+  { dezenas: 10, simpleEquiv: 210, price: 1260.0, minBolaoGames: 1, minBolaoPrice: 1260.0, minQuotas: 2, maxQuotas: 100, minQuotaPrice: 12.6 },
+  { dezenas: 11, simpleEquiv: 462, price: 2772.0, minBolaoGames: 1, minBolaoPrice: 2772.0, minQuotas: 2, maxQuotas: 100, minQuotaPrice: 27.72 },
+  { dezenas: 12, simpleEquiv: 924, price: 5544.0, minBolaoGames: 1, minBolaoPrice: 5544.0, minQuotas: 2, maxQuotas: 100, minQuotaPrice: 55.44 },
+];
+
+export function getMaisMilionariaPrice(dezenas: number, trevos = 2): number {
+  const safeD = Math.max(6, Math.min(12, Math.floor(dezenas)));
+  const safeT = Math.max(2, Math.min(6, Math.floor(trevos)));
+  return combinations(safeD, 6) * combinations(safeT, 2) * 6.0;
+}
+
 export function getPriceTable(lottery: LotteryType = 'megasena'): BetPriceRule[] {
   if (lottery === 'quina') return QUINA_TABLE_2026;
   if (lottery === 'lotofacil') return LOTOFACIL_TABLE_2026;
+  if (lottery === 'maismilionaria') return MAISMILIONARIA_TABLE_2026;
   return MEGA_SENA_TABLE_2026;
 }
 
 export function getPriceRule(
   dezenas: number,
-  lottery: LotteryType = 'megasena'
+  lottery: LotteryType = 'megasena',
+  trevos = 2
 ): BetPriceRule {
   const table = getPriceTable(lottery);
   const found = table.find((r) => r.dezenas === dezenas);
+  if (lottery === 'maismilionaria') {
+    const safeT = Math.max(2, Math.min(6, Math.floor(trevos)));
+    const trevoMult = combinations(safeT, 2);
+    const equiv = combinations(dezenas, 6) * trevoMult;
+    const price = equiv * 6.0;
+    const base = found ?? {
+      dezenas,
+      simpleEquiv: equiv,
+      price,
+      minBolaoGames: price < 12 ? 2 : 1,
+      minBolaoPrice: Math.max(price, 12),
+      minQuotas: 2,
+      maxQuotas: 100,
+      minQuotaPrice: 6.0,
+    };
+    return {
+      ...base,
+      simpleEquiv: equiv,
+      price,
+      minBolaoGames: price < 12 ? Math.ceil(12 / price) : 1,
+      minBolaoPrice: Math.max(price, 12),
+      minQuotaPrice: Math.max(6.0, Number((price / base.maxQuotas).toFixed(2))),
+    };
+  }
   if (found) return found;
 
   const spec = getLotterySpec(lottery);
@@ -454,13 +524,53 @@ export function simulateBudgetStrategies(
 
 /**
  * Calcula quantos prêmios de cada faixa uma aposta múltipla de `k` dezenas
- * recebe ao acertar `hits` dezenas sorteadas.
+ * recebe ao acertar `hits` dezenas sorteadas (e `trevoHits` trevos na +Milionária).
  */
 export function calculatePrizeMultipliers(
   k: number,
   hits: number,
-  lottery: LotteryType = 'megasena'
+  lottery: LotteryType = 'megasena',
+  trevosK = 2,
+  trevoHits = 0
 ): PrizeTierBreakdown {
+  if (lottery === 'maismilionaria') {
+    const numMisses = Math.max(0, k - hits);
+    const numComb = (h: number) =>
+      hits >= h && numMisses >= 6 - h
+        ? combinations(hits, h) * combinations(numMisses, 6 - h)
+        : 0;
+    const tMisses = Math.max(0, trevosK - trevoHits);
+    const trvComb = (tr: number) =>
+      trevoHits >= tr && tMisses >= 2 - tr
+        ? combinations(trevoHits, tr) * combinations(tMisses, 2 - tr)
+        : 0;
+
+    const t2 = trvComb(2);
+    const t1 = trvComb(1);
+    const t0 = trvComb(0);
+    const t1or0 = t1 + t0;
+
+    return {
+      senas: 0,
+      quinas: 0,
+      quadras: 0,
+      ternos: 0,
+      duques: 0,
+      maismilionaria: {
+        f1: numComb(6) * t2,
+        f2: numComb(6) * t1or0,
+        f3: numComb(5) * t2,
+        f4: numComb(5) * t1or0,
+        f5: numComb(4) * t2,
+        f6: numComb(4) * t1or0,
+        f7: numComb(3) * t2,
+        f8: numComb(3) * t1,
+        f9: numComb(2) * t2,
+        f10: numComb(2) * t1,
+      },
+    };
+  }
+
   if (lottery === 'lotofacil') {
     const misses = Math.max(0, k - hits);
     const countFor = (j: number) =>
@@ -509,13 +619,18 @@ export function calculatePrizeMultipliers(
 export function checkBolaoResults(
   games: GeneratedGame[],
   drawnNumbers: number[],
-  lottery: LotteryType = 'megasena'
+  lottery: LotteryType = 'megasena',
+  drawnTrevos: number[] = []
 ): BolaoCheckSummary {
   const spec = getLotterySpec(lottery);
   const drawnSorted = Array.from(new Set(drawnNumbers))
     .filter((n) => n >= 1 && n <= spec.totalBalls)
     .sort((a, b) => a - b);
   const drawnSet = new Set(drawnSorted);
+  const drawnTrevosSorted = Array.from(new Set(drawnTrevos))
+    .filter((t) => t >= 1 && t <= 6)
+    .sort((a, b) => a - b);
+  const drawnTrevosSet = new Set(drawnTrevosSorted);
 
   let totalSenas = 0;
   let totalQuinas = 0;
@@ -527,12 +642,25 @@ export function checkBolaoResults(
   let totalLoto13 = 0;
   let totalLoto12 = 0;
   let totalLoto11 = 0;
+  const mmTotals = { f1: 0, f2: 0, f3: 0, f4: 0, f5: 0, f6: 0, f7: 0, f8: 0, f9: 0, f10: 0 };
   let winningGamesCount = 0;
 
   const results: GameCheckResult[] = games.map((game) => {
     const matched = game.dezenas.filter((n) => drawnSet.has(n));
     const hits = matched.length;
-    const multipliers = calculatePrizeMultipliers(game.dezenas.length, hits, lottery);
+    const gameTrevos = game.trevos ?? [];
+    const matchedTrevos =
+      lottery === 'maismilionaria'
+        ? gameTrevos.filter((t) => drawnTrevosSet.has(t))
+        : [];
+    const trevoHits = matchedTrevos.length;
+    const multipliers = calculatePrizeMultipliers(
+      game.dezenas.length,
+      hits,
+      lottery,
+      gameTrevos.length || 2,
+      trevoHits
+    );
 
     totalSenas += multipliers.senas;
     totalQuinas += multipliers.quinas;
@@ -546,10 +674,32 @@ export function checkBolaoResults(
       totalLoto12 += multipliers.lotofacil.acertos12;
       totalLoto11 += multipliers.lotofacil.acertos11;
     }
-    if (hits >= spec.minPrizeHits) winningGamesCount += 1;
+    if (multipliers.maismilionaria) {
+      mmTotals.f1 += multipliers.maismilionaria.f1;
+      mmTotals.f2 += multipliers.maismilionaria.f2;
+      mmTotals.f3 += multipliers.maismilionaria.f3;
+      mmTotals.f4 += multipliers.maismilionaria.f4;
+      mmTotals.f5 += multipliers.maismilionaria.f5;
+      mmTotals.f6 += multipliers.maismilionaria.f6;
+      mmTotals.f7 += multipliers.maismilionaria.f7;
+      mmTotals.f8 += multipliers.maismilionaria.f8;
+      mmTotals.f9 += multipliers.maismilionaria.f9;
+      mmTotals.f10 += multipliers.maismilionaria.f10;
+    }
 
     let tier: GameCheckResult['tier'] = 'none';
-    if (lottery === 'lotofacil') {
+    if (lottery === 'maismilionaria') {
+      if (hits === 6 && trevoHits === 2) tier = 'mm1';
+      else if (hits === 6) tier = 'mm2';
+      else if (hits === 5 && trevoHits === 2) tier = 'mm3';
+      else if (hits === 5) tier = 'mm4';
+      else if (hits === 4 && trevoHits === 2) tier = 'mm5';
+      else if (hits === 4) tier = 'mm6';
+      else if (hits === 3 && trevoHits === 2) tier = 'mm7';
+      else if (hits === 3 && trevoHits === 1) tier = 'mm8';
+      else if (hits === 2 && trevoHits === 2) tier = 'mm9';
+      else if (hits === 2 && trevoHits === 1) tier = 'mm10';
+    } else if (lottery === 'lotofacil') {
       if (hits === 15) tier = 'loto15';
       else if (hits === 14) tier = 'loto14';
       else if (hits === 13) tier = 'loto13';
@@ -566,10 +716,15 @@ export function checkBolaoResults(
       else if (hits === 4) tier = 'quadra';
     }
 
+    if (tier !== 'none') winningGamesCount += 1;
+
     return {
       gameId: game.id,
       gameIndex: game.index,
       dezenas: game.dezenas,
+      ...(lottery === 'maismilionaria'
+        ? { trevos: gameTrevos, matchedTrevos, trevoHits }
+        : {}),
       matched,
       hits,
       tier,
@@ -579,6 +734,7 @@ export function checkBolaoResults(
 
   return {
     drawnNumbers: drawnSorted,
+    ...(lottery === 'maismilionaria' ? { drawnTrevos: drawnTrevosSorted } : {}),
     results,
     totalSenas,
     totalQuinas,
@@ -590,6 +746,7 @@ export function checkBolaoResults(
     totalLoto13,
     totalLoto12,
     totalLoto11,
+    ...(lottery === 'maismilionaria' ? { maismilionariaTotals: mmTotals } : {}),
     winningGamesCount,
   };
 }

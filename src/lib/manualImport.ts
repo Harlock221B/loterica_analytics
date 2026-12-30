@@ -10,6 +10,7 @@ import type {
 
 export interface ParsedManualGamesResult {
   validGames: number[][];
+  validTrevos?: number[][];
   errors: string[];
   detectedK: number | null;
 }
@@ -71,12 +72,33 @@ export function parseManualGamesText(
     .filter((l) => l.length > 0);
 
   const validGames: number[][] = [];
+  const validTrevos: number[][] = [];
   const errors: string[] = [];
 
   lines.forEach((line, idx) => {
     const lineNum = idx + 1;
+    // Separa trevos opcionais na +Milionária (ex.: "04 12 23 35 42 49 + T: 1 5" ou "| 1 5")
+    let mainPart = line;
+    let parsedLineTrevos: number[] = [];
+    if (lottery === 'maismilionaria') {
+      const tSplit = line.split(/(?:\+\s*(?:t(?:revos?)?\s*[:\-]?)?|\|\s*(?:t(?:revos?)?\s*[:\-]?)?)/i);
+      if (tSplit.length >= 2) {
+        mainPart = tSplit[0];
+        const tNums = tSplit
+          .slice(1)
+          .join(' ')
+          .split(/[\s,;.\-·/]+/)
+          .map((t) => Number.parseInt(t.trim(), 10))
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= 6);
+        parsedLineTrevos = Array.from(new Set(tNums)).slice(0, 6).sort((a, b) => a - b);
+      }
+      if (parsedLineTrevos.length < 2) {
+        parsedLineTrevos = [1, 2];
+      }
+    }
+
     // Remove prefixos comuns como "Jogo 01:", "*Jogo 02:*", "#3 -", "1)"
-    const stripped = line
+    const stripped = mainPart
       .replace(/^\*?\s*(?:jogo|aposta|bilhete|j)\s*#?\d+\s*[:\-)*.]+\s*/i, '')
       .replace(/^\*?\s*#\d+\s*[:\-).]*\s*/, '')
       .replace(/^\*?\s*\d+\s*[:)]\s*/, '')
@@ -122,6 +144,9 @@ export function parseManualGamesText(
     }
 
     validGames.push(unique);
+    if (lottery === 'maismilionaria') {
+      validTrevos.push(parsedLineTrevos);
+    }
   });
 
   // Detecta tamanho mais comum
@@ -140,7 +165,12 @@ export function parseManualGamesText(
     }
   }
 
-  return { validGames, errors, detectedK };
+  return {
+    validGames,
+    ...(lottery === 'maismilionaria' ? { validTrevos } : {}),
+    errors,
+    detectedK,
+  };
 }
 
 export interface BuildBolaoFromListsInput {
@@ -148,6 +178,8 @@ export interface BuildBolaoFromListsInput {
   lottery: LotteryType;
   name: string;
   gamesDezenas: number[][];
+  gamesTrevos?: number[][];
+  trevosPerGame?: number;
   quotasCount?: number;
   viradaMode?: boolean;
   stats?: HistoricalStats;
@@ -197,7 +229,19 @@ export function buildBolaoFromGameLists(
       if (n > spec.antiSplitThreshold) aboveThreshold += 1;
       heatmap[n - 1] += 1;
     }
-    totalCost += getPriceRule(dezenas.length, input.lottery).price;
+    const gameTrevos =
+      input.lottery === 'maismilionaria'
+        ? Array.from(
+            new Set(
+              (input.gamesTrevos?.[idx] ?? [1, 2]).filter((t) => t >= 1 && t <= 6)
+            )
+          ).sort((a, b) => a - b)
+        : undefined;
+    totalCost += getPriceRule(
+      dezenas.length,
+      input.lottery,
+      gameTrevos ? Math.max(2, gameTrevos.length) : input.trevosPerGame ?? 2
+    ).price;
 
     const affinityScorePct = input.stats
       ? computeGameAffinityScore(dezenas, input.stats, Boolean(input.viradaMode))
@@ -207,6 +251,7 @@ export function buildBolaoFromGameLists(
       id: `game-${idx + 1}-${dezenas.join('-')}`,
       index: idx + 1,
       dezenas,
+      ...(gameTrevos ? { trevos: gameTrevos.length >= 2 ? gameTrevos : [1, 2] } : {}),
       sum,
       evens,
       odds: dezenas.length - evens,
@@ -254,6 +299,9 @@ export function buildBolaoFromGameLists(
       name: input.name.trim() || undefined,
       gamesCount: games.length,
       numbersPerGame: primaryK,
+      ...(input.lottery === 'maismilionaria'
+        ? { trevosPerGame: input.trevosPerGame ?? games[0]?.trevos?.length ?? 2 }
+        : {}),
       weightMode: input.weightMode ?? 'equilibrado',
       viradaMode: Boolean(input.viradaMode),
       fixedNumbers: [],

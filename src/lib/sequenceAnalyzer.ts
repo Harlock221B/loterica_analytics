@@ -1,4 +1,4 @@
-import { getLotterySpec, getPriceRule } from './bolaoRules';
+import { combinations, getLotterySpec, getPriceRule } from './bolaoRules';
 import {
   combinationKey,
   combinationToMask,
@@ -64,6 +64,7 @@ export interface TierOddsRow {
 export interface SequenceAnalysisReport {
   lottery: LotteryType;
   dezenas: number[];
+  trevos?: number[];
   k: number;
   betPrice: number;
   simpleEquiv: number;
@@ -260,7 +261,8 @@ export function analyzeChosenSequence(
   rawDezenas: number[],
   stats: HistoricalStats,
   allDraws: MegaSenaDraw[],
-  specialMode = false
+  specialMode = false,
+  rawTrevos?: number[]
 ): SequenceAnalysisReport {
   const lottery: LotteryType = stats.lottery ?? 'megasena';
   const spec = getLotterySpec(lottery);
@@ -278,8 +280,25 @@ export function analyzeChosenSequence(
     );
   }
 
-  const priceRule = getPriceRule(k, lottery);
-  const singleProb = calculateSingleGameHitProbabilities(k, lottery);
+  const trevos: number[] | undefined =
+    lottery === 'maismilionaria'
+      ? (() => {
+          const cleaned = Array.from(
+            new Set((rawTrevos ?? []).filter((t) => Number.isInteger(t) && t >= 1 && t <= 6))
+          ).sort((a, b) => a - b);
+          if (cleaned.length >= 2) return cleaned;
+          const topT = [...(stats.trevoStats ?? [])]
+            .sort((a, b) => b.globalFreq - a.globalFreq || a.trevo - b.trevo)
+            .slice(0, 2)
+            .map((m) => m.trevo)
+            .sort((a, b) => a - b);
+          return topT.length === 2 ? topT : [1, 2];
+        })()
+      : undefined;
+
+  const trevosK = trevos?.length ?? 2;
+  const priceRule = getPriceRule(k, lottery, trevosK);
+  const singleProb = calculateSingleGameHitProbabilities(k, lottery, trevosK);
   const { affinityScorePct, subScores } = computeDetailedSubScores(
     dezenas,
     stats,
@@ -349,31 +368,87 @@ export function analyzeChosenSequence(
     : null;
 
   // Tabela de faixas
-  const tierHitsList =
-    lottery === 'lotofacil' ? [15, 14, 13, 12, 11] : lottery === 'quina' ? [5, 4, 3, 2] : [6, 5, 4, 3, 2];
-
-  const tierRows: TierOddsRow[] = tierHitsList.map((hits) => {
-    const exactProb = singleProb.exact[hits] ?? 0;
-    let cumProb = 0;
-    let histCount = 0;
-    for (let h = hits; h <= spec.drawnBalls; h++) {
-      cumProb += singleProb.exact[h] ?? 0;
-      histCount += exactHistCounts[h] ?? 0;
+  let tierRows: TierOddsRow[];
+  if (lottery === 'maismilionaria') {
+    const pT2 = combinations(trevosK, 2) / 15;
+    const pT1 = (combinations(trevosK, 1) * combinations(6 - trevosK, 1)) / 15;
+    const pT0 = combinations(6 - trevosK, 2) / 15;
+    const pT1or0 = pT1 + pT0;
+    const chosenTSet = new Set(trevos ?? [1, 2]);
+    const mmHist = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < totalDrawsEvaluated; i++) {
+      const draw = drawsToScan[i];
+      const [d0, d1, d2] = numbersToBitTriple(draw.dezenas);
+      const nh = popcount32(d0 & g0) + popcount32(d1 & g1) + popcount32(d2 & g2);
+      const th = (draw.trevos ?? []).filter((t) => chosenTSet.has(t)).length;
+      if (nh === 6 && th === 2) mmHist[0] += 1;
+      else if (nh === 6) mmHist[1] += 1;
+      else if (nh === 5 && th === 2) mmHist[2] += 1;
+      else if (nh === 5) mmHist[3] += 1;
+      else if (nh === 4 && th === 2) mmHist[4] += 1;
+      else if (nh === 4) mmHist[5] += 1;
+      else if (nh === 3 && th === 2) mmHist[6] += 1;
+      else if (nh === 3 && th === 1) mmHist[7] += 1;
+      else if (nh === 2 && th === 2) mmHist[8] += 1;
+      else if (nh === 2 && th === 1) mmHist[9] += 1;
     }
-    return {
-      hits,
-      label: getTierLabel(lottery, hits),
-      exactPct: exactProb * 100,
-      cumulativePct: cumProb * 100,
-      oddsLabel: formatOddsOneIn(cumProb),
-      historicalCount: histCount,
-      historicalPct:
-        totalDrawsEvaluated > 0 ? Number(((histCount / totalDrawsEvaluated) * 100).toFixed(2)) : 0,
-      isOfficialPrize: hits >= spec.minPrizeHits,
-    };
-  });
+    const defs = [
+      { hits: 10, label: '6 nº + 2 trevos', exact: (singleProb.exact[6] ?? 0) * pT2, hCount: mmHist[0] },
+      { hits: 9, label: '6 nº + 1 ou 0 trevo', exact: (singleProb.exact[6] ?? 0) * pT1or0, hCount: mmHist[1] },
+      { hits: 8, label: '5 nº + 2 trevos', exact: (singleProb.exact[5] ?? 0) * pT2, hCount: mmHist[2] },
+      { hits: 7, label: '5 nº + 1 ou 0 trevo', exact: (singleProb.exact[5] ?? 0) * pT1or0, hCount: mmHist[3] },
+      { hits: 6, label: '4 nº + 2 trevos', exact: (singleProb.exact[4] ?? 0) * pT2, hCount: mmHist[4] },
+      { hits: 5, label: '4 nº + 1 ou 0 trevo', exact: (singleProb.exact[4] ?? 0) * pT1or0, hCount: mmHist[5] },
+      { hits: 4, label: '3 nº + 2 trevos', exact: (singleProb.exact[3] ?? 0) * pT2, hCount: mmHist[6] },
+      { hits: 3, label: '3 nº + 1 trevo', exact: (singleProb.exact[3] ?? 0) * pT1, hCount: mmHist[7] },
+      { hits: 2, label: '2 nº + 2 trevos', exact: (singleProb.exact[2] ?? 0) * pT2, hCount: mmHist[8] },
+      { hits: 1, label: '2 nº + 1 trevo', exact: (singleProb.exact[2] ?? 0) * pT1, hCount: mmHist[9] },
+    ];
+    let runningCum = 0;
+    tierRows = defs.map((def) => {
+      runningCum += def.exact;
+      return {
+        hits: def.hits,
+        label: def.label,
+        exactPct: def.exact * 100,
+        cumulativePct: runningCum * 100,
+        oddsLabel: formatOddsOneIn(def.exact),
+        historicalCount: def.hCount,
+        historicalPct:
+          totalDrawsEvaluated > 0
+            ? Number(((def.hCount / totalDrawsEvaluated) * 100).toFixed(2))
+            : 0,
+        isOfficialPrize: true,
+      };
+    });
+  } else {
+    const tierHitsList =
+      lottery === 'lotofacil' ? [15, 14, 13, 12, 11] : lottery === 'quina' ? [5, 4, 3, 2] : [6, 5, 4, 3, 2];
 
-  const mainPrizeProb = singleProb.exact[spec.drawnBalls] ?? 0;
+    tierRows = tierHitsList.map((hits) => {
+      const exactProb = singleProb.exact[hits] ?? 0;
+      let cumProb = 0;
+      let histCount = 0;
+      for (let h = hits; h <= spec.drawnBalls; h++) {
+        cumProb += singleProb.exact[h] ?? 0;
+        histCount += exactHistCounts[h] ?? 0;
+      }
+      return {
+        hits,
+        label: getTierLabel(lottery, hits),
+        exactPct: exactProb * 100,
+        cumulativePct: cumProb * 100,
+        oddsLabel: formatOddsOneIn(cumProb),
+        historicalCount: histCount,
+        historicalPct:
+          totalDrawsEvaluated > 0 ? Number(((histCount / totalDrawsEvaluated) * 100).toFixed(2)) : 0,
+        isOfficialPrize: hits >= spec.minPrizeHits,
+      };
+    });
+  }
+
+  const mainPrizeProb =
+    lottery === 'maismilionaria' ? singleProb.sena6 : singleProb.exact[spec.drawnBalls] ?? 0;
   const officialPrizeProb = singleProb.officialPrizePlus;
 
   // Métricas estruturais
@@ -608,6 +683,7 @@ export function analyzeChosenSequence(
   return {
     lottery,
     dezenas,
+    ...(trevos ? { trevos } : {}),
     k,
     betPrice: priceRule.price,
     simpleEquiv: priceRule.simpleEquiv,
@@ -949,7 +1025,27 @@ export function generateSuggestedSequences(
       }
 
       usedKeys.add(combinationKey(bestCandidate));
-      const analysis = analyzeChosenSequence(bestCandidate, stats, allDraws, specialMode);
+      const suggestedTrevos =
+        lottery === 'maismilionaria'
+          ? weightedSampleWithoutReplacement(
+              [1, 2, 3, 4, 5, 6],
+              [1, 2, 3, 4, 5, 6].map((t) => {
+                const m = stats.trevoStats?.[t - 1];
+                if (!m) return 1;
+                if (meta.id === 'cycle') return 0.5 + m.delay * 0.3;
+                return 0.7 + m.appearanceRatePct * 0.025 + m.recentFreq * 0.05;
+              }),
+              2,
+              rng
+            )
+          : undefined;
+      const analysis = analyzeChosenSequence(
+        bestCandidate,
+        stats,
+        allDraws,
+        specialMode,
+        suggestedTrevos
+      );
 
       results.push({
         id: `sug-${meta.id}-${idx + 1}-${bestCandidate.join('-')}`,

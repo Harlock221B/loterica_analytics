@@ -16,6 +16,7 @@ import {
   Activity,
   BarChart3,
   Clock,
+  Clover,
   Flame,
   Grid3X3,
   Info,
@@ -27,6 +28,7 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
+import { HelpTip } from '@/components/HelpTip';
 import { getLotterySpec } from '@/lib/bolaoRules';
 import { calculateHistoricalStats } from '@/lib/generator';
 import { formatPad2 } from '@/lib/storage';
@@ -83,6 +85,7 @@ export function StatsDashboard({
   const spec = getLotterySpec(lottery);
   const isQuina = lottery === 'quina';
   const isLotofacil = lottery === 'lotofacil';
+  const isMaisMilionaria = lottery === 'maismilionaria';
   const isVirada = lottery === 'megasena' && (specialMode || timeWindow === 'special');
 
   useEffect(() => {
@@ -203,21 +206,27 @@ export function StatsDashboard({
         boxShadow: '0 8px 20px rgba(15,23,42,0.08)',
       };
 
-  const accentBar = isLotofacil
+  const accentBar = isMaisMilionaria
+    ? '#0284c7'
+    : isLotofacil
     ? '#9333ea'
     : isQuina
     ? '#4f46e5'
     : isVirada
     ? '#d97706'
     : '#059669';
-  const accentBarLight = isLotofacil
+  const accentBarLight = isMaisMilionaria
+    ? '#38bdf8'
+    : isLotofacil
     ? '#c084fc'
     : isQuina
     ? '#818cf8'
     : isVirada
     ? '#f59e0b'
     : '#34d399';
-  const ballClass = isLotofacil
+  const ballClass = isMaisMilionaria
+    ? 'bg-gradient-to-b from-sky-500 to-sky-700 text-white'
+    : isLotofacil
     ? 'bg-gradient-to-b from-purple-500 to-purple-700 text-white'
     : isQuina
     ? 'bg-gradient-to-b from-indigo-500 to-indigo-700 text-white'
@@ -367,6 +376,17 @@ export function StatsDashboard({
                 {formatPad2(n)}
               </span>
             ))}
+            {isMaisMilionaria &&
+              (stats.latestDraw?.trevos ?? []).map((t) => (
+                <span
+                  key={`t-${t}`}
+                  className="inline-flex h-7 items-center gap-0.5 rounded-full bg-amber-500 px-2 font-mono text-[10px] font-extrabold text-white shadow-sm"
+                  title={`Trevo ${t}`}
+                >
+                  <Clover className="h-2.5 w-2.5" />
+                  {t}
+                </span>
+              ))}
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
             <span>{latestDateFormatted}</span>
@@ -380,8 +400,9 @@ export function StatsDashboard({
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Soma Central (P10–P90)
+          <div className="flex items-center text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Soma Mais Comum
+            <HelpTip text="É a faixa de soma onde ficam 80% dos sorteios reais. Jogos muito baixos ou muito altos raramente saem." />
           </div>
           <div
             className={`mt-1 font-mono text-3xl font-extrabold ${
@@ -404,7 +425,10 @@ export function StatsDashboard({
 
         <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-sm dark:border-amber-500/30 dark:bg-amber-500/10">
           <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-            <span>Ciclo #{stats.currentCycle.cycleNumber}</span>
+            <span className="inline-flex items-center">
+              Números Faltando (Ciclo #{stats.currentCycle.cycleNumber})
+              <HelpTip text="Mostra quais números ainda não foram sorteados neste ciclo até todos saírem pelo menos uma vez." />
+            </span>
             <span className="font-mono text-[10px]">
               {stats.currentCycle.drawsInCycle} conc.
             </span>
@@ -428,6 +452,40 @@ export function StatsDashboard({
       {/* SUB-ABA 1: VISÃO GERAL & VOLANTE TÉRMICO */}
       {subTab === 'overview' && (
         <div className="space-y-5">
+          {isMaisMilionaria && stats.trevoStats && (
+            <div className={cardClass}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Clover className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                  Trevos da Sorte (01 a 06) — +Milionária
+                  <HelpTip text="Na +Milionária, além dos 6 números principais, você escolhe 2 trevos (de 1 a 6). Acertar trevos multiplica suas chances de ganhar!" />
+                </h3>
+                <span className="text-[11px] text-slate-500">
+                  Média esperada por trevo: 33,3%
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-6">
+                {stats.trevoStats.map((t) => (
+                  <div
+                    key={t.trevo}
+                    className="flex flex-col items-center rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-center dark:border-sky-500/30 dark:bg-sky-500/10"
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-b from-sky-500 to-sky-700 font-mono text-sm font-black text-white shadow-sm">
+                      <Clover className="mr-0.5 h-3 w-3" />
+                      {t.trevo}
+                    </span>
+                    <span className="mt-1.5 font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                      {t.globalFreq}x ({t.appearanceRatePct.toFixed(1).replace('.', ',')}%)
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Atraso: {t.delay} conc.
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Volante Térmico Interativo + Inspetor */}
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             <div className={`${cardClass} lg:col-span-7`}>

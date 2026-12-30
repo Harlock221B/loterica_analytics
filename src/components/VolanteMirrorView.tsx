@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Clover,
   Grid3X3,
   LayoutGrid,
   Maximize2,
@@ -122,9 +123,9 @@ export function VolanteMirrorView({
           Nenhum bolão ativo ainda
         </h3>
         <p className="mt-1 max-w-md text-xs text-slate-600 dark:text-slate-400">
-          Gere ou importe um bolão na aba <strong>Gerador</strong> para visualizar cada jogo em
-          uma folha clara fiel ao volante físico da Caixa: Mega-Sena (6×10, 3 jogos/folha),
-          Quina (8×10, 5 jogos/folha) ou Lotofácil (5×5, 3 jogos/folha).
+          Crie ou importe um bolão em <strong>Criar Bolão</strong> para ver cada jogo
+          desenhado igual ao papel da lotérica: Mega-Sena (6×10), +Milionária (5×10 + Trevos),
+          Quina (8×10) ou Lotofácil (5×5).
         </p>
         <button
           type="button"
@@ -140,6 +141,7 @@ export function VolanteMirrorView({
   const spec = getLotterySpec(bolao.config.lottery ?? 'megasena');
   const isQuina = spec.id === 'quina';
   const isLotofacil = spec.id === 'lotofacil';
+  const isMaisMilionaria = spec.id === 'maismilionaria';
   const isVirada = spec.id === 'megasena' && bolao.config.viradaMode;
 
   const checkedSet = new Set(checkedGameIds);
@@ -148,7 +150,9 @@ export function VolanteMirrorView({
   const progressPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
   const receipts = splitGamesIntoReceipts(bolao.games, spec.maxGamesPerReceipt);
 
-  const headerRibbonClass = isLotofacil
+  const headerRibbonClass = isMaisMilionaria
+    ? 'bg-sky-600 text-white'
+    : isLotofacil
     ? 'bg-purple-600 text-white'
     : isQuina
     ? 'bg-indigo-600 text-white'
@@ -156,7 +160,9 @@ export function VolanteMirrorView({
     ? 'bg-gradient-to-r from-amber-500 to-emerald-600 text-white'
     : 'bg-emerald-600 text-white';
 
-  const markedCellClass = isLotofacil
+  const markedCellClass = isMaisMilionaria
+    ? 'border-sky-900 bg-sky-700 font-black text-white shadow-sm ring-1 ring-sky-300'
+    : isLotofacil
     ? 'border-purple-900 bg-purple-700 font-black text-white shadow-sm ring-1 ring-purple-300'
     : isQuina
     ? 'border-indigo-900 bg-indigo-700 font-black text-white shadow-sm ring-1 ring-indigo-300'
@@ -330,6 +336,32 @@ export function VolanteMirrorView({
                 </span>
               ))}
             </div>
+
+            {isMaisMilionaria && currentFocusGame.trevos && (
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-500/40 dark:bg-sky-500/10">
+                <div className="mb-2 flex items-center justify-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-sky-800 dark:text-sky-300">
+                  <Clover className="h-4 w-4" /> Marque também os Trevos:
+                </div>
+                <div className="grid grid-cols-6 gap-2">
+                  {[1, 2, 3, 4, 5, 6].map((t) => {
+                    const hit = currentFocusGame.trevos?.includes(t);
+                    return (
+                      <div
+                        key={t}
+                        className={`flex h-11 items-center justify-center rounded-xl border font-mono text-sm font-black transition ${
+                          hit
+                            ? 'border-amber-600 bg-amber-500 text-white shadow-md'
+                            : 'border-sky-200 bg-white text-slate-400 dark:border-slate-700 dark:bg-slate-900'
+                        }`}
+                      >
+                        <Clover className="mr-0.5 h-3 w-3" />
+                        {t}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Grade ampliada */}
             <div className="rounded-2xl border border-slate-300 bg-[#f9f6ee] p-3 dark:border-slate-700 dark:bg-slate-950/90">
@@ -531,6 +563,33 @@ export function VolanteMirrorView({
                                 ))}
                               </div>
                             </div>
+
+                            {isMaisMilionaria && game.trevos && (
+                              <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50/70 p-2 dark:border-sky-500/35 dark:bg-sky-500/10">
+                                <div className="mb-1 flex items-center gap-1 text-[9px] font-extrabold uppercase text-sky-800 dark:text-sky-300">
+                                  <Clover className="h-3 w-3" /> Trevos: {game.trevos.join(' · ')}
+                                </div>
+                                <div className="grid grid-cols-6 gap-1">
+                                  {[1, 2, 3, 4, 5, 6].map((t) => {
+                                    const hit = game.trevos?.includes(t);
+                                    return (
+                                      <div
+                                        key={t}
+                                        className={`flex h-6 items-center justify-center rounded border font-mono text-[10px] font-bold ${
+                                          hit
+                                            ? isDone
+                                              ? 'border-emerald-700 bg-emerald-500 text-white'
+                                              : 'border-amber-600 bg-amber-500 text-white shadow-sm'
+                                            : 'border-sky-200 bg-white text-slate-400 dark:border-slate-700 dark:bg-slate-900'
+                                        }`}
+                                      >
+                                        {t}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
 
                             <div className="mt-3 flex items-center justify-between gap-2">
                               <span className="font-mono text-[10px] font-medium text-slate-500 dark:text-slate-400">

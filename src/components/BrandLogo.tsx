@@ -17,7 +17,9 @@ export function BrandLogo({
   const gradId = `brand-grad-${lottery}-${isVirada ? 'virada' : 'std'}`;
 
   const [fromColor, toColor, centerAccent] =
-    lottery === 'lotofacil'
+    lottery === 'maismilionaria'
+      ? ['#0284c7', '#0369a1', '#0284c7']
+      : lottery === 'lotofacil'
       ? ['#9333ea', '#7e22ce', '#9333ea']
       : lottery === 'quina'
       ? ['#4f46e5', '#1d4ed8', '#4f46e5']

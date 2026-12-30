@@ -5,8 +5,10 @@ import {
   AlertTriangle,
   BarChart3,
   Calculator,
+  Clover,
   Dices,
   Grid3X3,
+  HelpCircle,
   Moon,
   RefreshCw,
   ScanSearch,
@@ -14,6 +16,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { BeginnerGuideBanner } from '@/components/BeginnerGuideBanner';
 import { BolaoGeneratorView } from '@/components/BolaoGeneratorView';
 import { BrandLogo } from '@/components/BrandLogo';
 import { BudgetAndParticipantsView } from '@/components/BudgetAndParticipantsView';
@@ -27,6 +30,7 @@ import { getLotterySpec } from '@/lib/bolaoRules';
 import { calculateHistoricalStats, generateBolao } from '@/lib/generator';
 import {
   SEED_LOTOFACIL_DRAWS,
+  SEED_MAISMILIONARIA_DRAWS,
   SEED_MEGA_DA_VIRADA_DRAWS,
   SEED_QUINA_DRAWS,
 } from '@/lib/seedHistory';
@@ -89,11 +93,13 @@ export default function HomePage() {
     token: number;
   } | null>(null);
   const [analyzerSeedNumbers, setAnalyzerSeedNumbers] = useState<number[] | null>(null);
+  const [showBeginnerGuide, setShowBeginnerGuide] = useState<boolean>(true);
 
   const spec = getLotterySpec(selectedLottery);
   const isVirada = selectedLottery === 'megasena' && specialMode;
   const isQuina = selectedLottery === 'quina';
   const isLotofacil = selectedLottery === 'lotofacil';
+  const isMaisMilionaria = selectedLottery === 'maismilionaria';
 
   const fetchHistory = useCallback(
     async (lottery: LotteryType, force = false): Promise<HistoricalApiResponse | null> => {
@@ -149,7 +155,14 @@ export default function HomePage() {
         ? 'quina'
         : storedLottery === 'lotofacil'
         ? 'lotofacil'
+        : storedLottery === 'maismilionaria'
+        ? 'maismilionaria'
         : 'megasena';
+    const storedHideGuide = loadFromStorage<boolean>(
+      STORAGE_KEYS.hideBeginnerGuide,
+      false
+    );
+    setShowBeginnerGuide(!storedHideGuide);
     const storedSpecialMode = loadFromStorage<boolean>(
       STORAGE_KEYS.specialMode,
       false
@@ -292,6 +305,8 @@ export default function HomePage() {
       ? SEED_QUINA_DRAWS
       : selectedLottery === 'lotofacil'
       ? SEED_LOTOFACIL_DRAWS
+      : selectedLottery === 'maismilionaria'
+      ? SEED_MAISMILIONARIA_DRAWS
       : SEED_MEGA_DA_VIRADA_DRAWS;
   const draws = apiData?.draws ?? fallbackSeed;
 
@@ -488,13 +503,23 @@ export default function HomePage() {
   };
 
   const tabs: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
-    { id: 'dashboard', label: 'Dashboard', icon: <BarChart3 className="h-4 w-4" /> },
-    { id: 'analyzer', label: 'Sequências & Raio-X', icon: <ScanSearch className="h-4 w-4" /> },
-    { id: 'generator', label: 'Gerador', icon: <Dices className="h-4 w-4" /> },
-    { id: 'budget', label: 'Orçamento & Cotas', icon: <Calculator className="h-4 w-4" /> },
+    { id: 'dashboard', label: 'Início & Números', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'analyzer', label: 'Palpites & Raio-X', icon: <ScanSearch className="h-4 w-4" /> },
+    { id: 'generator', label: 'Criar Bolão', icon: <Dices className="h-4 w-4" /> },
+    { id: 'budget', label: 'Dividir Valor', icon: <Calculator className="h-4 w-4" /> },
     { id: 'volante', label: 'Volante no Papel', icon: <Grid3X3 className="h-4 w-4" /> },
-    { id: 'checker', label: 'Conferidor', icon: <SearchCheck className="h-4 w-4" /> },
+    { id: 'checker', label: 'Conferir Prêmio', icon: <SearchCheck className="h-4 w-4" /> },
   ];
+
+  const handleDismissGuide = () => {
+    setShowBeginnerGuide(false);
+    saveToStorage(STORAGE_KEYS.hideBeginnerGuide, true);
+  };
+
+  const handleShowGuide = () => {
+    setShowBeginnerGuide(true);
+    saveToStorage(STORAGE_KEYS.hideBeginnerGuide, false);
+  };
 
   const sourceBadge = apiData
     ? apiData.source === 'resultadomega'
@@ -506,7 +531,9 @@ export default function HomePage() {
       : 'Snapshot Offline'
     : 'Carregando...';
 
-  const activeTabClass = isLotofacil
+  const activeTabClass = isMaisMilionaria
+    ? 'bg-sky-600 text-white shadow-sm'
+    : isLotofacil
     ? 'bg-purple-600 text-white shadow-sm'
     : isQuina
     ? 'bg-indigo-600 text-white shadow-sm'
@@ -518,7 +545,9 @@ export default function HomePage() {
     <>
       <div
         className={`no-print min-h-screen transition-colors duration-200 ${
-          isLotofacil
+          isMaisMilionaria
+            ? 'bg-[radial-gradient(ellipse_at_top,_rgba(2,132,199,0.10),_transparent_50%),_#f3f6f8] dark:bg-[radial-gradient(ellipse_at_top,_rgba(14,165,233,0.15),_transparent_50%),_#0f172a]'
+            : isLotofacil
             ? 'bg-[radial-gradient(ellipse_at_top,_rgba(147,51,234,0.09),_transparent_50%),_#f3f6f8] dark:bg-[radial-gradient(ellipse_at_top,_rgba(168,85,247,0.14),_transparent_50%),_#0f172a]'
             : isQuina
             ? 'bg-[radial-gradient(ellipse_at_top,_rgba(79,70,229,0.08),_transparent_50%),_#f3f6f8] dark:bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.14),_transparent_50%),_#0f172a]'
@@ -539,7 +568,9 @@ export default function HomePage() {
                       MegaBolão{' '}
                       <span
                         className={
-                          isLotofacil
+                          isMaisMilionaria
+                            ? 'text-sky-600 dark:text-sky-400'
+                            : isLotofacil
                             ? 'text-purple-600 dark:text-purple-400'
                             : isQuina
                             ? 'text-indigo-600 dark:text-indigo-400'
@@ -602,7 +633,7 @@ export default function HomePage() {
                 </div>
               </div>
 
-              {/* Seletor global das 4 modalidades */}
+              {/* Seletor global das 5 modalidades */}
               <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
@@ -625,7 +656,19 @@ export default function HomePage() {
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  Mega da Virada
+                  Virada
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLotteryMode('maismilionaria', false)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    isMaisMilionaria
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-sky-700 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200'
+                  }`}
+                >
+                  <Clover className="h-3.5 w-3.5" />
+                  +Milionária
                 </button>
                 <button
                   type="button"
@@ -661,6 +704,17 @@ export default function HomePage() {
                 onExportBackup={handleExportBackup}
                 onImportBackup={handleImportBackup}
               />
+              {!showBeginnerGuide && (
+                <button
+                  type="button"
+                  onClick={handleShowGuide}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+                  title="Mostrar guia passo a passo para iniciantes"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  Como usar?
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => fetchHistory(selectedLottery, true)}
@@ -733,6 +787,31 @@ export default function HomePage() {
 
         {/* Conteúdo Principal */}
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+          {showBeginnerGuide && (
+            <BeginnerGuideBanner
+              lotteryName={isVirada ? 'Mega da Virada' : spec.name}
+              onGoAnalyzer={() => setActiveTab('analyzer')}
+              onGoGenerator={() => setActiveTab('generator')}
+              onGoBudget={() => setActiveTab('budget')}
+              onGoVolante={() => setActiveTab('volante')}
+              onGoChecker={() => setActiveTab('checker')}
+              onDismiss={handleDismissGuide}
+            />
+          )}
+
+          {isMaisMilionaria && (
+            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50 p-3.5 text-xs text-sky-900 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-200">
+              <Clover className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+              <span>
+                <strong>Como funciona a +Milionária:</strong> você escolhe de{' '}
+                <strong>6 a 12 números</strong> (de 01 a 50) +{' '}
+                <strong>2 a 6 Trevos da Sorte</strong> (de 01 a 06). São{' '}
+                <strong>10 faixas de prêmio</strong> e prêmio principal mínimo de{' '}
+                <strong>R$ 10 milhões</strong>!
+              </span>
+            </div>
+          )}
+
           {toastMessage && (
             <div className="mb-5 flex items-center justify-between gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-bold text-emerald-900 shadow-sm dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200">
               <span>✓ {toastMessage}</span>
@@ -860,8 +939,8 @@ export default function HomePage() {
         </main>
 
         <footer className="mt-10 border-t border-slate-200 bg-white/70 py-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
-          MegaBolão Analytics • Mega-Sena, Mega da Virada, Quina &amp; Lotofácil • Dados salvos
-          localmente no seu navegador (`localStorage`). Jogue com responsabilidade (+18).
+          MegaBolão Analytics • Mega-Sena, Virada, +Milionária, Quina &amp; Lotofácil • Dados salvos
+          localmente no seu navegador. Jogue com responsabilidade (+18).
         </footer>
       </div>
 

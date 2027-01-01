@@ -926,10 +926,15 @@ export default function HomePage() {
                 <ResultCheckerView
                   lottery={selectedLottery}
                   activeBolao={activeBolao}
+                  savedBoloes={lotteryBoloes}
+                  stats={allStats}
+                  specialMode={specialMode}
                   allDraws={draws}
                   latestDraw={allStats.latestDraw}
                   specialDraws={allStats.viradaDraws}
                   participants={activeParticipants}
+                  participantsByBolao={participantsByBolao}
+                  onSelectBolao={setActiveBolaoId}
                   onRefreshApi={() => fetchHistory(selectedLottery, true)}
                   refreshing={refreshing}
                 />
